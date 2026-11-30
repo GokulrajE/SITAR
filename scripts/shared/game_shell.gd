@@ -48,7 +48,10 @@ var _result_title: Label
 var _result_line: Label
 var _stars: Array[TextureRect] = []
 var _next: Button
+var _next_chapter: Callable
 var _again: Button
+var _name_label: Label
+var _game_panel: Control
 
 
 func _ready() -> void:
@@ -74,7 +77,40 @@ func _ready() -> void:
 
 ## The start screen, e.g. after a session was ended.
 func show_start() -> void:
+	close_panel()
 	_show("start")
+
+
+func set_title(text: String) -> void:
+	title = text
+	_name_label.text = text
+
+
+## New level cards, e.g. for another chapter of a story game.
+func set_levels(new_levels: PackedStringArray, new_notes: PackedStringArray) -> void:
+	levels = new_levels
+	notes = new_notes
+	for card in _cards:
+		card.queue_free()
+	_cards.clear()
+	_build_cards()
+	choose_level(0)
+
+
+## Shows a game's own panel (e.g. a chapter picker) in place of the level cards.
+## Buttons inside it work like the shell's own.
+func open_panel(panel: Control) -> void:
+	close_panel()
+	_game_panel = panel
+	add_child(panel)
+	_start.hide()
+
+
+func close_panel() -> void:
+	if _game_panel:
+		_game_panel.queue_free()
+		_game_panel = null
+	_start.visible = state == "start"
 
 
 func set_status(text: String) -> void:
@@ -96,13 +132,15 @@ func toast(text: String, good := true) -> void:
 
 
 ## Ends a session. `stars` 0..3; 0 means the level was not completed.
-func finish(stars: int, headline: String, line: String) -> void:
+func finish(stars: int, headline: String, line: String, next_chapter := Callable(), next_title := "Next level") -> void:
 	_result_title.text = headline
 	_result_line.text = line
 	for index in 3:
 		_stars[index].texture = _icon(ICON.star if index < stars else ICON.no_star)
 		_stars[index].visible = stars > 0
-	_next.visible = stars > 0 and level < levels.size() - 1
+	_next_chapter = next_chapter
+	_next.text = "Next chapter" if next_chapter.is_valid() else next_title
+	_next.visible = stars > 0 and (level < levels.size() - 1 or next_chapter.is_valid())
 	_show("results")
 
 
@@ -172,12 +210,25 @@ func _build_start() -> void:
 	_start.size = size
 	_start.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_start)
-	var name_label := _label(title, 92, Color.WHITE)
-	name_label.position = Vector2(0, 170)
-	name_label.size = Vector2(1920, 130)
-	name_label.add_theme_constant_override("outline_size", 14)
-	name_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
-	_start.add_child(name_label)
+	_name_label = _label(title, 92, Color.WHITE)
+	_name_label.position = Vector2(0, 170)
+	_name_label.size = Vector2(1920, 130)
+	_name_label.add_theme_constant_override("outline_size", 14)
+	_name_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	_start.add_child(_name_label)
+	_build_cards()
+	var start := _wide_button("Start", Vector2(680, 680), Vector2(560, 130), 60, true)
+	start.name = "Start"
+	start.pressed.connect(begin)
+	_start.add_child(start)
+	if extra != "":
+		var more := _wide_button(extra, Vector2(760, 840), Vector2(400, 86), 32, false)
+		more.name = "Extra"
+		more.pressed.connect(func(): extra_pressed.emit())
+		_start.add_child(more)
+
+
+func _build_cards() -> void:
 	var count := levels.size()
 	var width := 300.0 if count <= 3 else (280.0 if count == 4 else 250.0)
 	var gap := 36.0
@@ -206,15 +257,6 @@ func _build_start() -> void:
 		card.add_child(note)
 		_start.add_child(card)
 		_cards.append(card)
-	var start := _wide_button("Start", Vector2(680, 680), Vector2(560, 130), 60, true)
-	start.name = "Start"
-	start.pressed.connect(begin)
-	_start.add_child(start)
-	if extra != "":
-		var more := _wide_button(extra, Vector2(760, 840), Vector2(400, 86), 32, false)
-		more.name = "Extra"
-		more.pressed.connect(func(): extra_pressed.emit())
-		_start.add_child(more)
 
 
 func _build_pause() -> void:
@@ -262,6 +304,9 @@ func _build_results() -> void:
 	_next = _wide_button("Next level", Vector2(230, 440), Vector2(440, 110), 44, true)
 	_next.name = "NextLevel"
 	_next.pressed.connect(func():
+		if _next_chapter.is_valid():
+			_next_chapter.call()
+			return
 		choose_level(mini(level + 1, levels.size() - 1))
 		begin())
 	_results.add_child(_next)

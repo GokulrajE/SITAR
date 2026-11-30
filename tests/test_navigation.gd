@@ -5,7 +5,7 @@ const ROUTES := [
 	["FocusFinder", "FocusFinder"], ["DosaMaster", "DosaGame"],
 	["MemoryMeadow", "MemoryMeadow"], ["MelodySteps", "MelodySteps"],
 	["Sounds", "SoundDiscovery"], ["Patterns", "PatternDrawing"],
-	["Ocean", "OceanRescue"], ["SeedQuest", "Adventure"],
+	["JourneyHome", "JourneyHome"], ["Ocean", "OceanRescue"], ["SeedQuest", "Adventure"],
 	["QuickSums", "QuickSums"], ["MarketBasket", "MarketBasket"],
 	["ShapeMatch", "PegMatch"], ["ShapeSpots", "ShapeSpots"], ["HandShape", "HandAndShape"],
 ]
@@ -90,5 +90,5 @@ func run_tests() -> void:
 	library.get_node("%Mute").button_pressed = true
 	assert(AudioServer.is_bus_mute(0))
 	library.get_node("%Mute").button_pressed = false
-	print("PASS: launcher rows and shelves, credits, 14 games each with the shared shell, return to shelf, shared mute")
+	print("PASS: launcher rows and shelves, credits, 15 games each with the shared shell, return to shelf, shared mute")
 	quit()

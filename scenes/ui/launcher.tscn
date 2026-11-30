@@ -4,17 +4,10 @@
 [ext_resource type="Script" path="res://scripts/shared/game_card.gd" id="card"]
 [ext_resource type="Script" path="res://scripts/shared/launcher_art.gd" id="art"]
 [ext_resource type="Script" path="res://scripts/shared/category_tile.gd" id="tile"]
-[ext_resource type="Theme" path="res://assets/themes/neon_theme.tres" id="theme"]
+[ext_resource type="Script" path="res://scripts/shared/skill_header.gd" id="header"]
+[ext_resource type="Theme" path="res://assets/themes/launcher_theme.tres" id="theme"]
 [ext_resource type="AudioStream" path="res://assets/audio/select_001.ogg" id="click"]
 [ext_resource type="Texture2D" path="res://assets/images/launcher/cup.png" id="cup"]
-
-[sub_resource type="StyleBoxFlat" id="tag"]
-content_margin_left = 40.0
-content_margin_right = 40.0
-bg_color = Color(0.62, 0.12, 0.78, 1)
-skew = Vector2(0.35, 0)
-shadow_color = Color(0.93, 0.35, 1, 0.4)
-shadow_size = 14
 
 [node name="GameLibrary" type="Control"]
 texture_filter = 4
@@ -73,9 +66,7 @@ offset_bottom = 84.0
 theme_type_variation = &"IconButton"
 tooltip_text = "Back"
 text = "‹"
-theme_override_font_sizes/font_size = 50
-theme_override_constants/outline_size = 3
-theme_override_colors/font_outline_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 40
 
 [node name="Title" type="Label" parent="TopBar"]
 unique_name_in_owner = true
@@ -86,7 +77,7 @@ offset_bottom = 88.0
 text = "SITAR"
 vertical_alignment = 1
 theme_override_font_sizes/font_size = 40
-theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_color = Color(0.949, 0.925, 0.882, 1)
 
 [node name="More" type="Button" parent="TopBar"]
 unique_name_in_owner = true
@@ -115,8 +106,16 @@ offset_bottom = 84.0
 theme_type_variation = &"IconButton"
 tooltip_text = "Sound"
 toggle_mode = true
-expand_icon = true
-icon_alignment = 1
+
+[node name="Speaker" type="Control" parent="TopBar/Mute"]
+unique_name_in_owner = true
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 72.0
+offset_bottom = 72.0
+mouse_filter = 2
+script = ExtResource("art")
+kind = "speaker"
 
 [node name="Home" type="Control" parent="."]
 unique_name_in_owner = true
@@ -126,80 +125,85 @@ offset_right = 1920.0
 offset_bottom = 1080.0
 mouse_filter = 2
 
-[node name="Question" type="Label" parent="Home"]
-offset_left = 360.0
-offset_top = 128.0
-offset_right = 1560.0
-offset_bottom = 196.0
-text = "WHAT WOULD YOU LIKE TO PRACTISE?"
-horizontal_alignment = 1
-vertical_alignment = 1
-theme_override_font_sizes/font_size = 34
-theme_override_colors/font_color = Color(0.96, 0.75, 1, 0.9)
+[node name="Hero" type="Control" parent="Home"]
+unique_name_in_owner = true
+offset_left = 90.0
+offset_top = 116.0
+offset_right = 1830.0
+offset_bottom = 566.0
+mouse_filter = 2
+script = ExtResource("header")
+picture_width = 1000.0
 
 [node name="AttentionTile" type="Button" parent="Home"]
 unique_name_in_owner = true
-offset_left = 330.0
-offset_top = 206.0
-offset_right = 1590.0
-offset_bottom = 330.0
+offset_left = 90.0
+offset_top = 596.0
+offset_right = 360.0
+offset_bottom = 1036.0
 script = ExtResource("tile")
 heading = "Attention"
+cell = 0
 icon_index = 11
 count = 2
 
 [node name="MemoryTile" type="Button" parent="Home"]
 unique_name_in_owner = true
-offset_left = 330.0
-offset_top = 348.0
-offset_right = 1590.0
-offset_bottom = 472.0
+offset_left = 384.0
+offset_top = 596.0
+offset_right = 654.0
+offset_bottom = 1036.0
 script = ExtResource("tile")
 heading = "Memory"
+cell = 1
 icon_index = 9
 count = 2
 
 [node name="PerceptionTile" type="Button" parent="Home"]
 unique_name_in_owner = true
-offset_left = 330.0
-offset_top = 490.0
-offset_right = 1590.0
-offset_bottom = 614.0
+offset_left = 678.0
+offset_top = 596.0
+offset_right = 948.0
+offset_bottom = 1036.0
 script = ExtResource("tile")
 heading = "Perception"
+cell = 2
 icon_index = 10
 count = 2
 
 [node name="MovementTile" type="Button" parent="Home"]
 unique_name_in_owner = true
-offset_left = 330.0
-offset_top = 632.0
-offset_right = 1590.0
-offset_bottom = 756.0
+offset_left = 972.0
+offset_top = 596.0
+offset_right = 1242.0
+offset_bottom = 1036.0
 script = ExtResource("tile")
 heading = "Movement"
+cell = 3
 icon_index = 12
-count = 2
+count = 3
 
 [node name="NumbersTile" type="Button" parent="Home"]
 unique_name_in_owner = true
-offset_left = 330.0
-offset_top = 774.0
-offset_right = 1590.0
-offset_bottom = 898.0
+offset_left = 1266.0
+offset_top = 596.0
+offset_right = 1536.0
+offset_bottom = 1036.0
 script = ExtResource("tile")
 heading = "Numbers"
+cell = 4
 glyph = "1+2"
 count = 2
 
 [node name="PegboardTile" type="Button" parent="Home"]
 unique_name_in_owner = true
-offset_left = 330.0
-offset_top = 916.0
-offset_right = 1590.0
-offset_bottom = 1040.0
+offset_left = 1560.0
+offset_top = 596.0
+offset_right = 1830.0
+offset_bottom = 1036.0
 script = ExtResource("tile")
 heading = "Pegboard"
+cell = 5
 picture = ExtResource("cup")
 count = 3
 
@@ -212,17 +216,14 @@ offset_right = 1920.0
 offset_bottom = 1080.0
 mouse_filter = 2
 
-[node name="ShelfTitle" type="Label" parent="Shelf"]
+[node name="ShelfTitle" type="Control" parent="Shelf"]
 unique_name_in_owner = true
 offset_left = 90.0
-offset_top = 140.0
-offset_right = 560.0
-offset_bottom = 214.0
-text = "ATTENTION"
-vertical_alignment = 1
-theme_override_font_sizes/font_size = 40
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_styles/normal = SubResource("tag")
+offset_top = 116.0
+offset_right = 1830.0
+offset_bottom = 476.0
+mouse_filter = 2
+script = ExtResource("header")
 
 [node name="Attention" type="Control" parent="Shelf"]
 visible = false
@@ -235,9 +236,9 @@ mouse_filter = 2
 [node name="FocusFinder" type="Button" parent="Shelf/Attention"]
 unique_name_in_owner = true
 offset_left = 392.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 932.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "focus"
@@ -246,9 +247,9 @@ title = "Focus Finder"
 [node name="DosaMaster" type="Button" parent="Shelf/Attention"]
 unique_name_in_owner = true
 offset_left = 988.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 1528.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "dosa"
@@ -265,9 +266,9 @@ mouse_filter = 2
 [node name="MemoryMeadow" type="Button" parent="Shelf/Memory"]
 unique_name_in_owner = true
 offset_left = 392.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 932.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "memory"
@@ -276,9 +277,9 @@ title = "Memory Meadow"
 [node name="MelodySteps" type="Button" parent="Shelf/Memory"]
 unique_name_in_owner = true
 offset_left = 988.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 1528.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "melody"
@@ -295,9 +296,9 @@ mouse_filter = 2
 [node name="Sounds" type="Button" parent="Shelf/Perception"]
 unique_name_in_owner = true
 offset_left = 392.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 932.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "sounds"
@@ -306,9 +307,9 @@ title = "Listen & Discover"
 [node name="Patterns" type="Button" parent="Shelf/Perception"]
 unique_name_in_owner = true
 offset_left = 988.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 1528.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "patterns"
@@ -322,12 +323,23 @@ offset_right = 1920.0
 offset_bottom = 1080.0
 mouse_filter = 2
 
+[node name="JourneyHome" type="Button" parent="Shelf/Movement"]
+unique_name_in_owner = true
+offset_left = 94.0
+offset_top = 500.0
+offset_right = 634.0
+offset_bottom = 920.0
+flat = true
+script = ExtResource("card")
+game = "journey"
+title = "Journey Home"
+
 [node name="Ocean" type="Button" parent="Shelf/Movement"]
 unique_name_in_owner = true
-offset_left = 392.0
-offset_top = 280.0
-offset_right = 932.0
-offset_bottom = 750.0
+offset_left = 690.0
+offset_top = 500.0
+offset_right = 1230.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "ocean"
@@ -335,10 +347,10 @@ title = "Ocean Rescue"
 
 [node name="SeedQuest" type="Button" parent="Shelf/Movement"]
 unique_name_in_owner = true
-offset_left = 988.0
-offset_top = 280.0
-offset_right = 1528.0
-offset_bottom = 750.0
+offset_left = 1286.0
+offset_top = 500.0
+offset_right = 1826.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "seed"
@@ -355,9 +367,9 @@ mouse_filter = 2
 [node name="QuickSums" type="Button" parent="Shelf/Numbers"]
 unique_name_in_owner = true
 offset_left = 392.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 932.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "sums"
@@ -366,9 +378,9 @@ title = "Quick Sums"
 [node name="MarketBasket" type="Button" parent="Shelf/Numbers"]
 unique_name_in_owner = true
 offset_left = 988.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 1528.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "market"
@@ -385,9 +397,9 @@ mouse_filter = 2
 [node name="ShapeMatch" type="Button" parent="Shelf/Pegboard"]
 unique_name_in_owner = true
 offset_left = 94.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 634.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "shape"
@@ -396,9 +408,9 @@ title = "Shape Match"
 [node name="ShapeSpots" type="Button" parent="Shelf/Pegboard"]
 unique_name_in_owner = true
 offset_left = 690.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 1230.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "spots"
@@ -407,9 +419,9 @@ title = "Shape Spots"
 [node name="HandShape" type="Button" parent="Shelf/Pegboard"]
 unique_name_in_owner = true
 offset_left = 1286.0
-offset_top = 280.0
+offset_top = 500.0
 offset_right = 1826.0
-offset_bottom = 750.0
+offset_bottom = 920.0
 flat = true
 script = ExtResource("card")
 game = "hands"
@@ -418,9 +430,9 @@ title = "Hand & Shape"
 [node name="Back" type="Button" parent="Shelf"]
 unique_name_in_owner = true
 offset_left = 780.0
-offset_top = 880.0
+offset_top = 948.0
 offset_right = 1140.0
-offset_bottom = 986.0
+offset_bottom = 1040.0
 text = "‹   back"
 theme_override_font_sizes/font_size = 40
 
@@ -437,7 +449,7 @@ offset_left = 0.0
 offset_top = 0.0
 offset_right = 1920.0
 offset_bottom = 1080.0
-color = Color(0.03, 0, 0.07, 0.75)
+color = Color(0.05, 0.08, 0.1, 0.72)
 
 [node name="Paper" type="Panel" parent="MorePanel"]
 offset_left = 560.0
@@ -488,7 +500,7 @@ horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 3
 theme_override_font_sizes/font_size = 24
-theme_override_colors/font_color = Color(0.85, 0.75, 0.95, 1)
+theme_override_colors/font_color = Color(0.663, 0.714, 0.749, 1)
 text = "Practice activities, not a medical treatment.
 A therapist can help choose games and levels."
 
@@ -513,7 +525,7 @@ offset_left = 0.0
 offset_top = 0.0
 offset_right = 1920.0
 offset_bottom = 1080.0
-color = Color(0.03, 0, 0.07, 0.75)
+color = Color(0.05, 0.08, 0.1, 0.72)
 
 [node name="Paper" type="Panel" parent="CreditsPanel"]
 offset_left = 360.0

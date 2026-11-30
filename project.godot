@@ -15,6 +15,10 @@ run/main_scene="res://scenes/ui/launcher.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 config/icon="res://assets/images/icon.svg"
 
+[audio]
+
+general/text_to_speech=true
+
 [autoload]
 
 Global="*res://games/hand_tracking/scripts/Global.gd"

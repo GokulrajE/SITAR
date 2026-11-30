@@ -4,11 +4,14 @@ extends Button
 
 const ART := "res://assets/images/launcher/"
 const STRIP := 84.0
-const CORNER := 26.0
+const CORNER := 24.0
 const NIGHT_TOP := Color("1b2350")
 const NIGHT_BOTTOM := Color("3b3f86")
+const SURFACE := Color("25394a")
+const INK := Color("f2ece1")
+const ACCENT := Color("f2a541")
+const ACCENT_INK := Color("1b2a35")
 ## A house drawn in one line, in card units of 0 to 1.
-const NEON := Color(0.93, 0.35, 1.0)
 const HOUSE := [Vector2(0.32, 0.46), Vector2(0.32, 0.88), Vector2(0.68, 0.88), Vector2(0.68, 0.46), Vector2(0.5, 0.14), Vector2(0.32, 0.46), Vector2(0.68, 0.46)]
 
 @export var game := "focus"
@@ -17,66 +20,77 @@ const HOUSE := [Vector2(0.32, 0.46), Vector2(0.32, 0.88), Vector2(0.68, 0.88), V
 var _clock := 0.0
 var _appear := 0.0
 var _lift := 1.0
+var _hover := 0.0
 var _bump := 1.0
 var _art := {}
+var _home_y := 0.0
+var _shadow_style := StyleBoxFlat.new()
 var _frame_style := StyleBoxFlat.new()
 var _strip_style := StyleBoxFlat.new()
+var _pill_style := StyleBoxFlat.new()
 
 
 func _ready() -> void:
 	_clock = randf() * 4.0
+	_home_y = position.y
 	pivot_offset = size * 0.5
 	tooltip_text = ""
+	_shadow_style.bg_color = SURFACE
+	_shadow_style.set_corner_radius_all(int(CORNER))
+	_shadow_style.shadow_color = Color(0, 0, 0, 0.3)
+	_shadow_style.shadow_size = 16
+	_shadow_style.shadow_offset = Vector2(0, 6)
 	_frame_style.draw_center = false
-	_frame_style.set_border_width_all(4)
-	_frame_style.border_color = NEON
+	_frame_style.set_border_width_all(2)
 	_frame_style.set_corner_radius_all(int(CORNER))
-	_frame_style.shadow_color = Color(NEON, 0.35)
-	_frame_style.shadow_size = 16
-	_strip_style.bg_color = Color("1c0830")
+	_frame_style.anti_aliasing_size = 1.2
+	_strip_style.bg_color = SURFACE
 	_strip_style.corner_radius_bottom_left = int(CORNER)
 	_strip_style.corner_radius_bottom_right = int(CORNER)
+	_pill_style.set_corner_radius_all(26)
+	_pill_style.anti_aliasing_size = 1.2
 	pressed.connect(func(): _bump = 0.0)
 
 
-## The card pops in after a moment.
+## The card fades in and rises a little after a moment.
 func appear(delay: float) -> void:
-	_appear = -delay / 0.5
+	_appear = -delay / 0.4
 	modulate.a = 0.0
 
 
 func _process(delta: float) -> void:
 	_clock += delta
-	_appear = minf(1.0, _appear + delta / 0.5)
-	_bump = minf(1.0, _bump + delta / 0.35)
-	var goal := 0.95 if button_pressed or is_pressed() else (1.03 if is_hovered() else 1.0)
-	_frame_style.shadow_size = 26 if is_hovered() else 16
-	_lift = lerpf(_lift, goal, 1.0 - exp(-14.0 * delta))
+	_appear = minf(1.0, _appear + delta / 0.4)
+	_bump = minf(1.0, _bump + delta / 0.3)
+	var hovered := 1.0 if is_hovered() else 0.0
+	_hover = move_toward(_hover, hovered, delta * 6.0)
+	var goal := 0.97 if button_pressed or is_pressed() else (1.02 if is_hovered() else 1.0)
+	_lift = lerpf(_lift, goal, 1.0 - exp(-12.0 * delta))
 	var shown := clampf(_appear, 0.0, 1.0)
-	modulate.a = minf(1.0, shown * 2.5)
-	scale = Vector2.ONE * _lift * (0.8 + 0.2 * _back_out(shown)) * (1.0 - sin(_bump * PI) * 0.06)
+	var eased := 1.0 - pow(1.0 - shown, 3.0)
+	modulate.a = shown
+	position.y = _home_y + (1.0 - eased) * 24.0
+	scale = Vector2.ONE * _lift * (0.96 + 0.04 * eased) * (1.0 - sin(_bump * PI) * 0.03)
+	_shadow_style.shadow_size = int(16 + 8 * _hover)
 	queue_redraw()
 
 
 func _draw() -> void:
 	var area := Vector2(size.x, size.y - STRIP)
-	draw_style_box(_frame_style, Rect2(Vector2.ZERO, size))
+	draw_style_box(_shadow_style, Rect2(Vector2.ZERO, size))
 	call("_draw_" + game, area)
 	draw_set_transform(Vector2.ZERO)
 	draw_style_box(_strip_style, Rect2(0, area.y, size.x, STRIP))
-	draw_line(Vector2(0, area.y), Vector2(size.x, area.y), NEON, 3.0)
-	var glow := _frame_style.shadow_size
-	_frame_style.shadow_size = 0
+	draw_line(Vector2(0, area.y), Vector2(size.x, area.y), Color(1, 1, 1, 0.08), 2.0)
+	_frame_style.border_color = Color(1, 1, 1, 0.1).lerp(Color(ACCENT, 0.85), _hover)
 	draw_style_box(_frame_style, Rect2(Vector2.ZERO, size))
-	_frame_style.shadow_size = glow
 	var font := get_theme_font("font")
-	draw_string(font, Vector2(30, area.y + STRIP * 0.5 + 12), title, HORIZONTAL_ALIGNMENT_LEFT, size.x - 200, 34, Color.WHITE)
-	# A slanted "play" tag on the right of the name strip.
-	var tag := Rect2(size.x - 170, area.y + 14, 140, STRIP - 28)
-	var lean := tag.size.y * 0.35
-	draw_colored_polygon(PackedVector2Array([tag.position + Vector2(lean, 0), tag.position + Vector2(tag.size.x, 0),
-		tag.end - Vector2(lean, 0), tag.position + Vector2(0, tag.size.y)]), Color(0.62, 0.12, 0.78) if not is_hovered() else Color(0.8, 0.25, 0.95))
-	draw_string(font, Vector2(tag.position.x, tag.position.y + tag.size.y * 0.5 + 10), "play  ›", HORIZONTAL_ALIGNMENT_CENTER, tag.size.x, 28, Color.WHITE)
+	draw_string(font, Vector2(30, area.y + STRIP * 0.5 + 12), title, HORIZONTAL_ALIGNMENT_LEFT, size.x - 200, 34, INK)
+	# A rounded "play" pill on the right of the name strip.
+	var tag := Rect2(size.x - 160, area.y + 16, 132, STRIP - 32)
+	_pill_style.bg_color = ACCENT.lerp(Color("f7bb68"), _hover)
+	draw_style_box(_pill_style, tag)
+	draw_string(font, Vector2(tag.position.x, tag.position.y + tag.size.y * 0.5 + 10), "play  ›", HORIZONTAL_ALIGNMENT_CENTER, tag.size.x, 28, ACCENT_INK)
 
 
 # ---------------------------------------------------------------- pictures
@@ -205,6 +219,11 @@ func _draw_hands(area: Vector2) -> void:
 func _draw_ocean(area: Vector2) -> void:
 	# The picture rocks slowly like a boat.
 	_backdrop(area, "bg_ocean", Vector2(sin(_clock * 0.5) * 0.02, sin(_clock * 0.9) * 0.02), 0.06)
+
+
+func _draw_journey(area: Vector2) -> void:
+	# The Giant Road drifts gently, as if running along it.
+	_backdrop(area, "bg_journey", Vector2(sin(_clock * 0.4) * 0.015, sin(_clock * 3.0) * 0.004), 0.05)
 
 
 func _draw_seed(area: Vector2) -> void:

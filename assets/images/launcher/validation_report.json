@@ -1,0 +1,93 @@
+{
+  "files_checked": 11,
+  "assets": [
+    {
+      "file": "logo.png",
+      "size": [
+        1024,
+        1024
+      ],
+      "transparent_fraction": 0.7492179870605469
+    },
+    {
+      "file": "h1_ready.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.6952875
+    },
+    {
+      "file": "h2_blink.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.6951276041666666
+    },
+    {
+      "file": "h3_reach.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.6957885416666667
+    },
+    {
+      "file": "h4_touch.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.6958114583333334
+    },
+    {
+      "file": "h5_match.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.6954145833333333
+    },
+    {
+      "file": "h6_board.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.6992265625
+    },
+    {
+      "file": "h7_joy.png",
+      "size": [
+        1600,
+        1200
+      ],
+      "transparent_fraction": 0.71085
+    },
+    {
+      "file": "bg_home.png",
+      "size": [
+        1920,
+        1080
+      ],
+      "transparent_fraction": 0.0
+    },
+    {
+      "file": "panel_icons.png",
+      "size": [
+        1536,
+        1024
+      ],
+      "transparent_fraction": 0.7302207946777344
+    },
+    {
+      "file": "skill_icons.png",
+      "size": [
+        1024,
+        1024
+      ],
+      "transparent_fraction": 0.6923341751098633
+    }
+  ]
+}

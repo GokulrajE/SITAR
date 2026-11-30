@@ -3,8 +3,12 @@ extends Control
 ## the chosen skill. Each game opens its own scene.
 const TouchButtons = preload("res://scripts/shared/touch_buttons.gd")
 
-const ICON := {sound = 4, muted = 5}
 const GROUPS := ["Attention", "Memory", "Perception", "Movement", "Numbers", "Pegboard"]
+## Short line under each skill's name on its page.
+const LINES := ["Spot and focus", "Remember and match", "Listen, look and trace",
+	"Reach and move", "Count and work out", "Place real objects on the table"]
+## Which part of each skill picture stays in view when it is cropped (0 top, 1 bottom).
+const FOCUS := {"Attention": 0.4, "Memory": 0.25, "Perception": 0.48, "Movement": 0.5, "Numbers": 0.42, "Pegboard": 0.38}
 
 ## Seconds until a chosen game opens. Tests set 0.
 @export var transition := 0.4
@@ -24,6 +28,7 @@ func _ready() -> void:
 	_route(%Sounds, "res://games/sensory/scenes/sounds.tscn")
 	_route(%Patterns, "res://games/sensory/scenes/patterns.tscn")
 	# Planning & movement
+	_route(%JourneyHome, "res://games/journey/scenes/journey.tscn")
 	_route(%Ocean, "res://games/ocean_rescue/scenes/ocean_rescue.tscn")
 	_route(%SeedQuest, "res://games/adventure/scenes/adventure.tscn")
 	# Numbers
@@ -67,6 +72,9 @@ func show_home() -> void:
 	%BackArrow.hide()
 	%Logo.show()
 	%Title.text = "SITAR"
+	var hero := "res://assets/images/launcher/home_hero.png"
+	%Hero.show_skill("Welcome", "What would you like to practise today?",
+		load(hero) if ResourceLoader.exists(hero) else null, 0.3)
 	var tiles := %Home.get_children().filter(func(item): return item is BaseButton)
 	for index in tiles.size(): tiles[index].appear(0.1 + index * 0.08)
 
@@ -78,8 +86,12 @@ func show_group(index: int) -> void:
 	%Shelf.show()
 	%BackArrow.show()
 	%Logo.hide()
-	%Title.text = "SITAR   ›   " + GROUPS[index].to_upper()
-	%ShelfTitle.text = GROUPS[index].to_upper()
+	%Title.text = "SITAR   â€º   " + GROUPS[index].to_upper()
+	var skill: String = GROUPS[index]
+	var path := "res://assets/images/launcher/skill_%s.png" % skill.to_lower()
+	var games: int = get_node("%" + skill + "Tile").count
+	%ShelfTitle.show_skill(skill, "%s  Â·  %d games" % [LINES[index], games],
+		load(path) if ResourceLoader.exists(path) else null, FOCUS[skill])
 	for group in GROUPS.size():
 		var shelf: Control = %Shelf.get_node(GROUPS[group])
 		shelf.visible = group == index
@@ -120,11 +132,7 @@ func _show_panel(panel: Control) -> void:
 
 
 func _show_mute() -> void:
-	var atlas := AtlasTexture.new()
-	atlas.atlas = preload("res://assets/images/cognitive/shared/ui_icons_4x4.png")
-	var index: int = ICON.muted if AudioServer.is_bus_mute(0) else ICON.sound
-	atlas.region = Rect2((index % 4) * 256, floorf(index / 4.0) * 256, 256, 256)
-	%Mute.icon = atlas
+	%Speaker.muted = AudioServer.is_bus_mute(0)
 
 
 func _toggle_fullscreen() -> void:

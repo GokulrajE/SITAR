@@ -1,98 +1,105 @@
 extends Button
-## Launcher home row: a slanted neon bar with a hexagon icon and the skill name.
+## Launcher home tile: a soft 3D icon, the skill name and how many games it has.
 ## Tapping it shows that skill's games.
 
+const ICONS_3D := "res://assets/images/launcher/home_icons_3x2.png"
 const ICONS := preload("res://assets/images/cognitive/shared/ui_icons_4x4.png")
-const NEON := Color(0.93, 0.35, 1.0)
-const SLANT := 0.32
+const SURFACE := Color("25394a")
+const SURFACE_HOVER := Color("2d4558")
+const SURFACE_DOWN := Color("1e303e")
+const INK := Color("f2ece1")
+const MUTED := Color("a9b6bf")
+const ACCENT := Color("f2a541")
+const RADIUS := 28
 
 @export var heading := ""
+## Cell in the soft 3D icon sheet (3 columns x 2 rows).
+@export var cell := -1
+## Fallbacks when the 3D sheet is missing.
 @export var icon_index := 0
-## Text drawn in the hexagon instead of an icon, e.g. "1+2".
 @export var glyph := ""
-## A picture drawn in the hexagon instead of an icon, e.g. a pegboard object.
 @export var picture: Texture2D
 @export var count := 3
-var _glow := 0.0
+var _hover := 0.0
 var _press := 0.0
 var _appear := 1.0
-var _clock := 0.0
-var _home_x := 0.0
+var _home_y := 0.0
+var _box := StyleBoxFlat.new()
+static var _sheet: Texture2D
 
 
 func _ready() -> void:
 	flat = true
 	focus_mode = FOCUS_NONE
-	_clock = randf() * 6.0
-	_home_x = position.x
+	_home_y = position.y
+	if _sheet == null and ResourceLoader.exists(ICONS_3D): _sheet = load(ICONS_3D)
+	_box.set_corner_radius_all(RADIUS)
+	_box.set_border_width_all(2)
+	_box.shadow_color = Color(0, 0, 0, 0.22)
+	_box.shadow_size = 12
+	_box.shadow_offset = Vector2(0, 5)
+	_box.anti_aliasing_size = 1.2
 
 
+## Fades in and rises a little after a moment.
 func appear(delay: float) -> void:
-	_appear = -delay / 0.4
+	_appear = -delay / 0.35
 	modulate.a = 0.0
+	set_process(true)
 
 
 func _process(delta: float) -> void:
-	_clock += delta
-	_appear = minf(1.0, _appear + delta / 0.4)
+	_appear = minf(1.0, _appear + delta / 0.35)
 	var shown := clampf(_appear, 0.0, 1.0)
-	_glow = lerpf(_glow, 1.0 if is_hovered() or is_pressed() else 0.0, 1.0 - exp(-12.0 * delta))
-	_press = lerpf(_press, 1.0 if is_pressed() else 0.0, 1.0 - exp(-20.0 * delta))
+	var hover_goal := 1.0 if is_hovered() or is_pressed() else 0.0
+	var press_goal := 1.0 if is_pressed() else 0.0
+	_hover = move_toward(_hover, hover_goal, delta * 6.0)
+	_press = move_toward(_press, press_goal, delta * 10.0)
 	modulate.a = shown
-	# Rows slide in from the left and lean forward on hover.
-	position.x = _home_x - (1.0 - _ease(shown)) * 120.0 + _glow * 18.0
+	position.y = _home_y + (1.0 - _ease(shown)) * 20.0 - 6.0 * _hover
 	queue_redraw()
+	# Rest once nothing is changing.
+	if shown >= 1.0 and _hover == hover_goal and _press == press_goal and not is_hovered():
+		set_process(false)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_ENTER or what == NOTIFICATION_MOUSE_EXIT:
+		set_process(true)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton or event is InputEventScreenTouch: set_process(true)
 
 
 func _draw() -> void:
-	var h := size.y
-	var lean := h * SLANT
-	var bar := PackedVector2Array([Vector2(lean + h * 0.4, 0), Vector2(size.x, 0), Vector2(size.x - lean, h), Vector2(h * 0.4, h)])
-	# Outer glow, then the bar fading from bright on the left to clear on the right.
-	for i in 3:
-		var grow := (3 - i) * 5.0 * (0.6 + _glow)
-		draw_colored_polygon(_inflate(bar, grow), Color(NEON, 0.05 + 0.05 * _glow))
-	var bright := 0.55 + 0.3 * _glow - 0.2 * _press
-	var colours := PackedColorArray([Color(0.62, 0.12, 0.78, bright), Color(0.3, 0.05, 0.42, 0.15),
-		Color(0.3, 0.05, 0.42, 0.15), Color(0.5, 0.08, 0.66, bright)])
-	draw_polygon(bar, colours)
-	draw_line(bar[0], bar[1], Color(NEON, 0.9), 3.0, true)
-	draw_line(bar[3], bar[2], Color(NEON, 0.35), 2.0, true)
-	# A light sweep runs along the top edge now and then.
-	var sweep := fmod(_clock * 0.35, 1.6)
-	if sweep < 1.0:
-		var x := lerpf(bar[0].x, size.x, sweep)
-		draw_line(Vector2(x - 80, 0), Vector2(x, 0), Color(1, 0.85, 1, 0.8 * sin(sweep * PI)), 4.0, true)
-	# Hexagon badge holding the icon.
-	var centre := Vector2(h * 0.62, h * 0.5)
-	var radius := h * 0.56
-	draw_colored_polygon(_hexagon(centre, radius + 6.0 + 4.0 * _glow), Color(NEON, 0.25 + 0.25 * _glow))
-	draw_colored_polygon(_hexagon(centre, radius), Color(0.1, 0.03, 0.17))
-	var ring := _hexagon(centre, radius)
-	ring.append(ring[0])
-	draw_polyline(ring, NEON, 4.0, true)
-	var side := radius * 1.25
+	# A gentle press: the tile sinks a touch towards its centre.
+	var squeeze := 1.0 - 0.03 * _press
+	draw_set_transform(size * 0.5 * (1.0 - squeeze), 0.0, Vector2.ONE * squeeze)
+	_box.bg_color = SURFACE.lerp(SURFACE_HOVER, _hover).lerp(SURFACE_DOWN, _press)
+	_box.border_color = Color(1, 1, 1, 0.08).lerp(Color(ACCENT, 0.8), _hover)
+	_box.shadow_size = int(12 + 8 * _hover)
+	draw_style_box(_box, Rect2(Vector2.ZERO, size))
 	var font := get_theme_font("font")
-	if picture:
-		draw_texture_rect(picture, Rect2(centre - Vector2.ONE * side * 0.55, Vector2.ONE * side * 1.1), false)
+	# Icon in the upper part.
+	var side := minf(size.x - 40.0, size.y * 0.56)
+	var top := (size.y - side - 110.0) * 0.5
+	var centre := Vector2(size.x * 0.5, top + side * 0.5)
+	var rect := Rect2(centre - Vector2.ONE * side * 0.5, Vector2.ONE * side)
+	if _sheet and cell >= 0:
+		var c := float(_sheet.get_width()) / 3.0
+		draw_texture_rect_region(_sheet, rect, Rect2((cell % 3) * c, floorf(cell / 3.0) * c, c, c))
+	elif picture:
+		draw_texture_rect(picture, rect.grow(-side * 0.15), false)
 	elif glyph != "":
-		draw_string(font, centre + Vector2(-radius, radius * 0.2), glyph, HORIZONTAL_ALIGNMENT_CENTER, radius * 2, int(radius * 0.58), Color(1, 0.9, 0.55))
+		draw_string(font, centre + Vector2(-side * 0.5, side * 0.12), glyph, HORIZONTAL_ALIGNMENT_CENTER, side, int(side * 0.3), ACCENT)
 	else:
-		draw_texture_rect_region(ICONS, Rect2(centre - Vector2.ONE * side * 0.5, Vector2.ONE * side),
-			Rect2((icon_index % 4) * 256, floorf(icon_index / 4.0) * 256, 256, 256))
-	draw_string(font, Vector2(h * 1.35, h * 0.5 + 20), heading.to_lower(), HORIZONTAL_ALIGNMENT_LEFT, -1, 60, Color.WHITE)
-	draw_string(font, Vector2(0, h * 0.5 + 12), "%d games  ›" % count, HORIZONTAL_ALIGNMENT_RIGHT, size.x - lean - 40, 30, Color(1, 0.85, 1, 0.75 + 0.25 * _glow))
-
-
-func _hexagon(centre: Vector2, radius: float) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	for i in 6: points.append(centre + Vector2.from_angle(i * TAU / 6.0) * radius)
-	return points
-
-
-func _inflate(points: PackedVector2Array, amount: float) -> PackedVector2Array:
-	var grown := Geometry2D.offset_polygon(points, amount)
-	return grown[0] if grown.size() > 0 else points
+		draw_texture_rect_region(ICONS, rect.grow(-side * 0.1), Rect2((icon_index % 4) * 256, floorf(icon_index / 4.0) * 256, 256, 256))
+	# Name and game count below.
+	var text_y := top + side + 56.0
+	draw_string(font, Vector2(0, text_y), heading, HORIZONTAL_ALIGNMENT_CENTER, size.x, 42, INK)
+	draw_string(font, Vector2(0, text_y + 44), "%d games  ›" % count, HORIZONTAL_ALIGNMENT_CENTER, size.x, 28, MUTED.lerp(ACCENT, _hover))
+	draw_set_transform(Vector2.ZERO)
 
 
 func _ease(t: float) -> float:
