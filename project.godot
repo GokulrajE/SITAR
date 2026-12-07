@@ -21,8 +21,8 @@ general/text_to_speech=true
 
 [autoload]
 
-Global="*res://games/hand_tracking/scripts/Global.gd"
-TouchGuard="*res://scripts/shared/touch_guard.gd"
+TouchGuard="*res://scripts/common/touch_guard.gd"
+Session="*res://scripts/core/session.gd"
 
 [display]
 

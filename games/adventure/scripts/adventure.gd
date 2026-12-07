@@ -2,7 +2,9 @@ extends Control
 ## Seed Quest: Nova collects golden seeds in a night garden while dodging drones.
 ## Level 3 brings the heavier drone traffic that used to be "Sentinel Dash".
 ## Session state, input, movement and collision rules. Menus come from the shared shell.
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
+const Profile = preload("res://scripts/core/profile.gd")
 const ENEMY = preload("res://games/adventure/scenes/3d/enemy.tscn")
 const COLLECT_EFFECT = preload("res://games/adventure/scenes/3d/collect_effect.tscn")
 const READY_EFFECT = preload("res://games/adventure/scenes/3d/ready_effect.tscn")
@@ -102,6 +104,7 @@ func prepare() -> void:
 	update_hud()
 
 func start_session() -> void:
+	_seed_count = 0
 	prepare()
 	%NightThemes.begin_session()
 	state = "playing"
@@ -112,10 +115,13 @@ func start_session() -> void:
 	notify_pulse_ready()
 	update_hud()
 
-func safe_position(from_player: float, others: Array = []) -> Vector3:
+## in_reach: seeds are put where the patient can reach on the table (reach check);
+## drones can start anywhere.
+func safe_position(from_player: float, others: Array = [], in_reach := false) -> Vector3:
 	for attempt in range(100):
 		var point := Vector3(randf_range(-12.2, 12.2), 0, randf_range(-5.2, 8.2))
 		if point.distance_to(player.position) < from_player: continue
+		if in_reach and attempt < 80 and not Profile.reachable(_on_screen(point), level): continue
 		var available := true
 		for other in others:
 			if point.distance_to(other.position) < 1.5: available = false
@@ -135,12 +141,27 @@ func spawn_enemy() -> void:
 
 func spawn_crystal() -> void:
 	var crystal: Node3D = CRYSTAL.instantiate()
-	crystal.position = safe_position(1.8, crystals)
+	crystal.position = safe_position(1.8, crystals, true)
 	%Actors.add_child(crystal)
 	crystals.append(crystal)
+	# Recording (Session): each seed is a target.
+	_seed_count += 1
+	crystal.set_meta("n", _seed_count)
+	Session.target_shown(_seed_count, _on_screen(crystal.position))
+
+
+## Recording: seeds numbered as they appear.
+var _seed_count := 0
+
+
+## A garden point on the screen (pixels), for the data files.
+func _on_screen(world: Vector3) -> Vector2:
+	var camera := get_viewport().get_camera_3d()
+	return camera.unproject_position(world) if camera else Vector2.INF
 
 func _process(delta: float) -> void:
 	if state != "playing": return
+	Session.set_player(_on_screen(player.position))
 	advance_effects(delta)
 	hit_time = maxf(0, hit_time - delta)
 	if defeat_delay > 0:
@@ -197,6 +218,7 @@ func set_mouse_target(screen_position: Vector2) -> bool:
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
+	if TouchButtons.is_noise(event): return   # frame copies and ghost doubles
 	if state != "playing": return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT and set_mouse_target(event.position):
@@ -249,10 +271,11 @@ func move_enemies(delta: float) -> void:
 				attack = "hunt"
 				clock = 2.5 - level * 0.4
 		else:
-			enemy.position += direction * (2.0 + level * 0.45 + minf(elapsed, 90.0) * 0.008) * delta
+			# A patient who is slow to reach (timed reach) gets slower drones and a longer warning.
+			enemy.position += direction * (2.0 + level * 0.45 + minf(elapsed, 90.0) * 0.008) / Profile.slow() * delta
 			if role == 0 and clock <= 0 and enemy.position.distance_to(player.position) < 7.5:
 				attack = "windup"
-				clock = 0.95 - level * 0.15
+				clock = (0.95 - level * 0.15) * Profile.slow()
 				enemy.set_meta("heading", direction)
 				enemy.rotation.y = atan2(direction.x, direction.z)
 				enemy.get_node("ChargeWarning/Lane").scale.z = (7.0 + level * 1.5) * 0.65 / 6.5
@@ -267,6 +290,7 @@ func check_collisions() -> void:
 	if state != "playing" or win_delay > 0 or defeat_delay > 0: return
 	for crystal in crystals.duplicate():
 		if crystal.position.distance_to(player.position) < 0.75:
+			Session.target_hit(int(crystal.get_meta("n", 0)), _on_screen(crystal.position))
 			spawn_effect(COLLECT_EFFECT, crystal.position)
 			crystals.erase(crystal)
 			crystal.queue_free()
@@ -284,6 +308,8 @@ func check_collisions() -> void:
 		var previous: Vector3 = enemy.get_meta("previous_position", enemy.position)
 		var nearest := Geometry3D.get_closest_point_to_segment(player.position, previous, enemy.position)
 		if nearest.distance_to(player.position) < 0.8:
+			# Recording: caught by a drone (not a target, so not a miss).
+			Session.game_state("caught by drone", {"hearts_left": hearts - 1})
 			hearts -= 1
 			invincible = 1.8
 			play_hit_feedback()
@@ -393,6 +419,11 @@ func finish(message: String) -> void:
 	config.save("user://adventure_progress.cfg")
 	var stars := 0
 	if completed_level: stars = 3 if hearts == 3 else (2 if hearts == 2 else 1)
+	# Recording: seeds still in the garden when the round ends without winning are missed.
+	if not completed_level:
+		for crystal in crystals:
+			if is_instance_valid(crystal) and crystal.has_meta("n"):
+				Session.target_missed(int(crystal.get_meta("n")), _on_screen(crystal.position), {"reason": message})
 	shell.finish(stars, message, "%d seeds  •  %d points  •  best %d" % [collected, score, best[key]])
 	update_hud()
 

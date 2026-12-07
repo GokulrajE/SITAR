@@ -1,7 +1,10 @@
 extends Control
 ## Ocean Rescue: steer the boat to scoop floating litter, around the buoys.
 ## Scene-authored presentation; this script owns input, session rules and animation time.
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Table = preload("res://scripts/core/table.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
+const Profile = preload("res://scripts/core/profile.gd")
 const LITTER = [preload("res://games/ocean_rescue/scenes/3d/bottle_detailed.tscn"), preload("res://games/ocean_rescue/scenes/3d/container_detailed.tscn")]
 const BUOY = preload("res://games/ocean_rescue/scenes/3d/buoy.tscn")
 const SPLASH = preload("res://games/ocean_rescue/scenes/3d/splash.tscn")
@@ -56,7 +59,7 @@ func prepare() -> void:
 	score = 0
 	collected = 0
 	elapsed = 0
-	remaining = DURATIONS[level]
+	remaining = duration()
 	celebration = 0
 	bump_cooldown = 0
 	pending.clear()
@@ -80,7 +83,14 @@ func prepare() -> void:
 	reset_input()
 	update_hud()
 
+## A lagoon point in table mm, for the data files.
+func _mm(world: Vector3) -> Array:
+	var p := _on_screen(world)
+	return [snappedf(p.x * Table.mm_per_px(), 0.1), snappedf(p.y * Table.mm_per_px(), 0.1)] if p.is_finite() else []
+
+
 func start_session() -> void:
+	_litter_count = 0
 	prepare()
 	state = "playing"
 	for index in range(2 + level * 2):
@@ -92,10 +102,18 @@ func start_session() -> void:
 	%Ambience.play()
 	update_hud()
 
-func free_position(clearance: float) -> Vector3:
+## The time limit: longer for a patient who is slow to reach (timed reach).
+func duration() -> float:
+	return DURATIONS[level] * Profile.slow()
+
+
+## in_reach: litter is put where the patient can reach on the table (reach check);
+## the buoys can go anywhere.
+func free_position(clearance: float, in_reach := false) -> Vector3:
 	for attempt in range(150):
 		var point := Vector3(randf_range(-11.0, 11.0), 0, randf_range(-5.0, 9.0))
 		if point.distance_to(%Boat.position) < clearance: continue
+		if in_reach and attempt < 120 and not Profile.reachable(_on_screen(point), level): continue
 		var free := true
 		for group in [%Litter, %Buoys]:
 			for other in group.get_children():
@@ -114,10 +132,24 @@ func free_position(clearance: float) -> Vector3:
 
 func spawn_litter() -> void:
 	var item: Node3D = LITTER[(collected + %Litter.get_child_count()) % 2].instantiate()
-	item.position = free_position(2.5)
+	item.position = free_position(2.5, true)
 	item.rotation.y = randf() * TAU
 	item.set_meta("phase", randf() * TAU)
 	%Litter.add_child(item)
+	# Recording (Session): each piece of litter is a target.
+	_litter_count += 1
+	item.set_meta("n", _litter_count)
+	Session.target_shown(_litter_count, _on_screen(item.position))
+
+
+## Recording: litter pieces numbered as they appear.
+var _litter_count := 0
+
+
+## A point of the lagoon on the screen (pixels), for the data files.
+func _on_screen(world: Vector3) -> Vector2:
+	var camera := get_viewport().get_camera_3d()
+	return camera.unproject_position(world) if camera else Vector2.INF
 
 func _process(delta: float) -> void:
 	if state != "playing": return
@@ -142,6 +174,7 @@ func _process(delta: float) -> void:
 	remaining = maxf(0, remaining - delta)
 	bump_cooldown = maxf(0, bump_cooldown - delta)
 	move_boat(delta)
+	Session.set_player(_on_screen(%Boat.position))
 	for item in %Litter.get_children():
 		if item.get_meta("collected", false): continue
 		item.position.y = 0.1 + sin(elapsed * 2 + float(item.get_meta("phase"))) * 0.09
@@ -160,6 +193,7 @@ func move_boat(delta: float) -> void:
 		if nearest.distance_to(buoy.position) < 1.35:
 			reset_input()
 			if bump_cooldown <= 0:
+				Session.game_state("bumped buoy", {"at_mm": _mm(%Boat.position)})
 				%BumpSound.play()
 				spawn_splash(%Boat.position)
 				bump_cooldown = 1
@@ -176,6 +210,8 @@ func check_pickups() -> void:
 		if item.get_meta("collected", false): continue
 		if Vector2(item.position.x, item.position.z).distance_to(Vector2(%Boat.position.x, %Boat.position.z)) > 1.5: continue
 		item.set_meta("collected", true)
+		Session.target_hit(int(item.get_meta("n", 0)), _on_screen(item.position))
+		Session.game_state("sailing")
 		pending.append({"item": item, "from": item.position, "age": 0.0})
 		collected += 1
 		score += 100
@@ -231,6 +267,7 @@ func set_target(screen: Vector2) -> bool:
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
+	if TouchButtons.is_noise(event): return   # frame copies and ghost doubles
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if set_target(event.position): get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
@@ -263,6 +300,11 @@ func finish(success: bool) -> void:
 	state = "finished"
 	completed = success
 	reset_input()
+	# Recording: litter still floating when the time is up is missed.
+	if not success:
+		for item in %Litter.get_children():
+			if not item.get_meta("collected", false) and item.has_meta("n"):
+				Session.target_missed(int(item.get_meta("n")), _on_screen(item.position), {"reason": "time up"})
 	%Ambience.stop()
 	var key := str(level)
 	best[key] = maxi(score, int(best.get(key, 0)))
@@ -270,7 +312,7 @@ func finish(success: bool) -> void:
 	config.set_value("progress", "best", best)
 	save_ok = config.save("user://ocean_progress.cfg") == OK
 	var stars := 0
-	if success: stars = 3 if remaining >= DURATIONS[level] * 0.4 else (2 if remaining >= DURATIONS[level] * 0.15 else 1)
+	if success: stars = 3 if remaining >= duration() * 0.4 else (2 if remaining >= duration() * 0.15 else 1)
 	shell.finish(stars, "A cleaner lagoon!" if success else "Time is up",
 		"%d of %d items  •  %d points  •  best %d" % [collected, GOALS[level], score, best[key]])
 	update_hud()

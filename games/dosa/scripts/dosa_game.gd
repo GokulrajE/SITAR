@@ -2,7 +2,8 @@ extends Node2D
 ## Dosa Master: customers are waiting. Watch every pan and lift each dosa
 ## while its ring glows green. The round ends when every order is served.
 ## A ring around each pan shows cooking (filling), ready (green) and burning (red).
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
+const Profile = preload("res://scripts/core/profile.gd")
 
 enum GameState { SETUP, PLAYING, FINISHING, OVER }
 
@@ -77,6 +78,7 @@ func _ready() -> void:
 
 func start(level: int) -> void:
 	_stop()
+	_poured = 0
 	_level = level
 	_score = 0
 	_served = 0
@@ -90,7 +92,11 @@ func start(level: int) -> void:
 	_set_chef(CHEF_IDLE, 0.0)
 	if not _bgm.playing: _bgm.play()
 	if not _ambience.playing: _ambience.play()
-	_spawner.start(LEVELS[level].duplicate())
+	# A patient who is slow to reach (timed reach) gets longer cooking and serving windows.
+	var settings: Dictionary = LEVELS[level].duplicate()
+	settings.cooking_duration *= Profile.slow()
+	settings.ready_window *= Profile.slow()
+	_spawner.start(settings)
 	_update_status()
 
 
@@ -119,7 +125,14 @@ func _stop() -> void:
 	for child in _dosa_root.get_children(): child.queue_free()
 
 
+## Recording (Session): each dosa is a target, numbered in the order it is poured.
+var _poured := 0
+
+
 func _on_dosa_spawned(dosa: DosaEntity) -> void:
+	_poured += 1
+	dosa.set_meta("n", _poured)
+	Session.target_shown(_poured, dosa.global_position, 0.0, {"pan": dosa.slot_index})
 	dosa.picked.connect(_on_picked)
 	dosa.burnt.connect(_on_burnt)
 	dosa.warning_started.connect(func(_d):
@@ -129,6 +142,10 @@ func _on_dosa_spawned(dosa: DosaEntity) -> void:
 
 func _on_picked(dosa: DosaEntity, timing: String, _reaction: float) -> void:
 	if _state != GameState.PLAYING: return
+	var info := {"timing": timing, "pan": dosa.slot_index}
+	if _reaction >= 0.0: info["reaction_ms"] = snappedf(_reaction * 1000.0, 1.0)
+	if timing == "early": Session.target_missed(int(dosa.get_meta("n", 0)), dosa.global_position, info)
+	else: Session.target_hit(int(dosa.get_meta("n", 0)), dosa.global_position, info)
 	match timing:
 		"perfect":
 			_perfect += 1
@@ -157,6 +174,7 @@ func _serve(points: int, at: Vector2, word: String, colour: Color) -> void:
 
 func _on_burnt(dosa: DosaEntity) -> void:
 	if _state != GameState.PLAYING: return
+	Session.target_missed(int(dosa.get_meta("n", 0)), dosa.global_position, {"timing": "burnt", "pan": dosa.slot_index})
 	_missed += 1
 	_popup("Burnt", Color(0.85, 0.25, 0.2), dosa.global_position)
 	Sfx.play(get_tree(), SND_BURNT)

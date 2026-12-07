@@ -8,6 +8,7 @@ extends Area2D
 ##   BURNING  → overcooking_burning,frames 0-15 continuously (golden → charred black)
 ##   DESTROYING → burnt_destruction,frames 0-15 once (crumbles away)
 ##   PICKED   → dosa_pickup,        frames 0-15 once (spatula lifts it off)
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 enum DosaState { POURING, COOKING, READY, BURNING, DESTROYING, PICKED }
 
 signal picked(dosa: DosaEntity, timing: String, reaction_time: float)
@@ -267,6 +268,7 @@ func _stop_idle_breathing() -> void:
 	scale = Vector2.ONE
 
 func _on_input_event(_vp: Node, event: InputEvent, _shape: int) -> void:
+	if TouchButtons.is_noise(event): return   # frame copies and ghost doubles
 	if is_selected:
 		return
 	if state in [DosaState.POURING, DosaState.DESTROYING, DosaState.PICKED]:

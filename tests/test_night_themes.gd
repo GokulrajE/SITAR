@@ -1,5 +1,5 @@
 extends SceneTree
-const THEMES = preload("res://scripts/shared/night_themes.gd")
+const THEMES = preload("res://scripts/common/night_themes.gd")
 func _initialize() -> void:
 	call_deferred("run_tests")
 func run_tests() -> void:

@@ -25,7 +25,7 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var folder: String = args[0] if args.size() > 0 else OS.get_user_data_dir() + "/shots"
 	root.size = Vector2i(1920, 1080)
-	change_scene_to_file("res://scenes/ui/launcher.tscn")
+	change_scene_to_file("res://scenes/ui/choose_game.tscn")
 	await wait(1.5)
 	var g = current_scene
 	await shot(folder, "home")
@@ -33,7 +33,9 @@ func run() -> void:
 		g.show_group(index)
 		await wait(1.2)
 		await shot(folder, g.GROUPS[index].to_lower())
-	g._show_panel(g.get_node("%MorePanel"))
+	change_scene_to_file("res://scenes/ui/launcher.tscn")
+	await wait(1.0)
+	current_scene.open_settings()
 	await wait(0.6)
 	await shot(folder, "settings")
 	change_scene_to_file("res://games/cognitive/scenes/memory_meadow.tscn")

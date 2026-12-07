@@ -4,9 +4,12 @@ extends Control
 ##   2 Copy        - tap dots on a blank grid to copy the pattern beside it
 ##   3 From memory - the pattern shows for a moment, then is hidden
 ## A copy is checked by itself once enough dots are placed.
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Table = preload("res://scripts/core/table.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
 const Catalog = preload("res://games/sensory/scripts/pattern_catalog.gd")
 const Matcher = preload("res://games/sensory/scripts/pattern_matcher.gd")
+const Profile = preload("res://scripts/core/profile.gd")
 const FONT := preload("res://assets/fonts/Nunito-SemiBold.ttf")
 const SAVE := "user://sensory_progress.cfg"
 const ROUNDS := 6
@@ -83,11 +86,22 @@ func new_round() -> void:
 	var entry: Array = Catalog.DESIGNS[_order[round_index]]
 	pattern = {name = entry[0], grid = entry[2], closed = entry[0] in CLOSED}
 	targets = _place(pattern.grid, FULL if level == 0 else CANVAS)
+	# Connect: the dots stay inside the patient's reach (the Copy canvas stays put).
+	if level == 0:
+		var fitted := Profile.fit_layout(targets, Vector2(RADIUS, RADIUS) * 2.0, level)
+		for index in targets.size(): targets[index] = fitted[index]
 	drawn.clear()
 	reached = 0
 	solved = false
 	_look = LOOK_TIME if level == 2 else 0.0
 	shell.set_status("Pattern %d of %d" % [round_index + 1, ROUNDS])
+	# Recording (Session): in Connect every numbered dot is a target; in Copy and From
+	# memory the whole pattern is one.
+	if level == 0:
+		for index in targets.size():
+			Session.target_shown(index + 1, targets[index], RADIUS, {"pattern": pattern.name})
+	else:
+		Session.target_shown(round_index + 1, CANVAS.get_center(), 0.0, {"pattern": pattern.name, "dots": targets.size()})
 	queue_redraw()
 
 
@@ -107,6 +121,7 @@ func _place(grid: Array, area: Rect2) -> Array[Vector2]:
 
 
 func _input(event: InputEvent) -> void:
+	if TouchButtons.is_noise(event): return   # frame copies and ghost doubles
 	if not playing or paused or solved or _clear_in > 0.0: return
 	if not (event is InputEventScreenTouch and event.pressed): return
 	if _clock - _last_touch < SAME_TOUCH_TIME: return
@@ -119,12 +134,14 @@ func _tap_dot(point: Vector2) -> void:
 	if not FULL.has_point(point): return
 	get_viewport().set_input_as_handled()
 	if point.distance_to(targets[reached]) <= RADIUS * 1.4:
+		Session.target_hit(reached + 1, point, {"error_mm": snappedf(point.distance_to(targets[reached]) * Table.mm_per_px(), 0.1)})
 		reached += 1
 		if reached == targets.size(): _solve()
 	else:
 		for index in targets.size():
 			if index != reached and point.distance_to(targets[index]) <= RADIUS * 1.4:
 				mistakes += 1
+				Session.target_missed(reached + 1, point, {"tapped_dot": index + 1})
 				_shake = 0.4
 				shell.toast("Find number %d" % (reached + 1), false)
 				break
@@ -139,8 +156,12 @@ func _place_dot(point: Vector2) -> void:
 		if other.distance_to(point) < 40: return
 	drawn.append(point)
 	if drawn.size() == targets.size():
-		if Matcher.matches(targets, drawn, pattern.closed): _solve()
+		var dots := drawn.map(func(d): return [snappedf(d.x * Table.mm_per_px(), 0.1), snappedf(d.y * Table.mm_per_px(), 0.1)])
+		if Matcher.matches(targets, drawn, pattern.closed):
+			Session.target_hit(round_index + 1, Vector2.INF, {"dots_mm": dots})
+			_solve()
 		else:
+			Session.target_missed(round_index + 1, Vector2.INF, {"dots_mm": dots})
 			mistakes += 1
 			_shake = 0.5
 			_clear_in = 0.9

@@ -3,8 +3,9 @@ extends Control
 ##   0 Quick Sums    - a chalkboard sum, pick the answer
 ##   1 Market Basket - prices on a market counter: the total, or the change
 ## Ten questions per session; the next one follows by itself.
-const Shell = preload("res://scripts/shared/game_shell.gd")
-const TouchButtons = preload("res://scripts/shared/touch_buttons.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
+const Profile = preload("res://scripts/core/profile.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const FRUITS := preload("res://assets/images/cognitive/objects/fruits_4x4.png")
 const FONT := preload("res://assets/fonts/Nunito-SemiBold.ttf")
 const FRUIT_NAMES := ["mango", "banana", "apple", "orange", "watermelon", "pineapple", "grapes", "pomegranate",
@@ -92,14 +93,42 @@ func next_question() -> void:
 		button.size = Vector2(width, 170)
 		button.disabled = false
 		_style(button, "idle")
+	_fit_to_patient(count)
 	shell.set_status("Question %d of %d" % [question + 1, QUESTIONS])
+	# Recording (Session): the right answer's button is the target.
+	for button in _buttons:
+		if button.visible and int(button.get_meta("value")) == answer:
+			Session.target_shown(question + 1, button.position + button.size * 0.5, 0.0,
+				{"answer": answer, "choices": _buttons.size()})
 	queue_redraw()
+
+
+## The patient profile: the answers stay inside the patient's reach for this level, and
+## are no smaller than the targets they hit reliably. No assessment: no change.
+func _fit_to_patient(count: int) -> void:
+	var smallest := Profile.min_target_px()
+	var centres := []
+	for index in count:
+		var button := _buttons[index]
+		var grow := Vector2(maxf(button.size.x, smallest), maxf(button.size.y, smallest)) - button.size
+		button.position -= grow * 0.5
+		button.size += grow
+		centres.append(button.position + button.size * 0.5)
+	if count == 0: return
+	var fit := Profile.fit_sized(centres, _buttons[0].size, level)
+	for index in count:
+		# Smaller buttons: smaller numbers, so the text never pushes the button back out.
+		_buttons[index].add_theme_font_size_override("font_size", int(84.0 * minf(1.0, fit.item.y / 170.0)))
+		_buttons[index].size = fit.item
+		_buttons[index].position = fit.centres[index] - fit.item * 0.5
 
 
 func choose(index: int) -> void:
 	if not playing or paused or solved: return
 	var button := _buttons[index]
+	var at := button.position + button.size * 0.5
 	if int(button.get_meta("value")) == answer:
+		Session.target_hit(question + 1, at, {"answer": answer})
 		solved = true
 		score += 100 if not _wrong_flash else 50
 		_style(button, "right")
@@ -107,6 +136,7 @@ func choose(index: int) -> void:
 		shell.toast(["Correct!", "Well done!", "That's right!"][question % 3])
 		_wait = 1.1
 	else:
+		Session.target_missed(question + 1, at, {"chosen": int(button.get_meta("value")), "answer": answer})
 		mistakes += 1
 		_wrong_flash[index] = 0.5
 		_style(button, "wrong")

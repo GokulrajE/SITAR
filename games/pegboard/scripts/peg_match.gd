@@ -14,7 +14,7 @@ const Library = preload("res://games/pegboard/scripts/peg_library.gd")
 const Tracker = preload("res://games/pegboard/scripts/peg_tracker.gd")
 const Art = preload("res://games/pegboard/scripts/peg_art.gd")
 const Sfx = preload("res://games/dosa/scripts/sfx.gd")
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
 
 const LEVELS := ["Match", "Shape only", "Clues", "Remember", "Sequence"]
 const ROUNDS := 6
@@ -119,6 +119,8 @@ func _toggle_pause() -> void:
 # -------------------------------------------------------------- rounds ----
 
 func start_game() -> void:
+	_target_n = 0
+	_target_key = ""
 	if lib.objects().size() < 2:
 		shell.show_start()
 		shell.toast("First record at least two boards", false)
@@ -223,9 +225,19 @@ func _begin_show() -> void:
 	_go("show")
 
 
+## Recording (Session): each object to place is a target, numbered in order.
+var _target_n := 0
+var _target_key := ""
+
+
 func _begin_wait() -> void:
 	_go("wait")
 	_wait_at = _t
+	var key := "%d-%d" % [round_no, step]
+	if key != _target_key:
+		_target_key = key
+		_target_n += 1
+		Session.target_shown(_target_n, Vector2.INF, 0.0, {"object": expected(), "round": round_no, "step": step + 1})
 	match level:
 		0: _talk("Find the %s." % Library.name_of(target[0]).to_lower(), "idle")
 		1: _talk("Which object has this shape?", "think")
@@ -266,6 +278,9 @@ func _on_placed(board: String, centre: Vector2) -> void:
 		_talk("Board %s has no object yet." % board, "think")
 		return
 	_burst_at = centre
+	var info := {"board": board, "placed": object, "expected": expected(), "seconds": snappedf(_waited, 0.1)}
+	if object != expected(): Session.target_missed(_target_n, centre, info)
+	else: Session.target_hit(_target_n, centre, info)
 	if object != expected():
 		_errors += 1
 		_wrong_object = object
@@ -288,6 +303,7 @@ func _on_placed(board: String, centre: Vector2) -> void:
 
 
 func _on_lifted(_board: String) -> void:
+	if state in ["wait", "wrong"]: Session.log_event("board_lifted", {"board": _board})
 	if state == "wrong" and _in_state() > 1.2:
 		_resume_wait()
 

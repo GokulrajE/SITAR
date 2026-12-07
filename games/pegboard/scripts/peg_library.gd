@@ -15,7 +15,11 @@ const SAVE_PATH := "user://peg_objects.json"
 const LOG_PATH := "user://peg_match_log.jsonl"
 const TOLERANCE_MM := 5.0          # a placement may differ this much from its recording
 const MARGIN_MM := 1.0             # the best board must beat the second best by this
-const CLASH_MM := 2.0 * TOLERANCE_MM + MARGIN_MM   # two recordings must differ this much
+## Two recordings must differ this much (worst side, laid the best way round), so a board
+## read within TOLERANCE_MM of its own recording still beats the other by MARGIN_MM. Boards
+## 8 mm apart were recognised at every angle with 1.5 mm frame jitter (was 11 mm: it
+## refused boards the touch test told apart without trouble).
+const CLASH_MM := TOLERANCE_MM + 2.0 * MARGIN_MM
 const MIN_SIDE_MM := 12.0
 const MAX_SIDE_MM := 70.0
 const DEFAULT_WIDTH_MM := 920.0
@@ -37,7 +41,7 @@ static var persist := true
 var width_mm := DEFAULT_WIDTH_MM
 var assigned: Dictionary = {"A": "", "B": "", "C": ""}   # slot -> object id ("" = empty)
 var legs: Dictionary = {}                                # slot -> recorded legs (pixels)
-var _shapes: Dictionary = {}                             # slot -> {"sig", "angle", "turn"}
+var _shapes: Dictionary = {}                             # slot -> describe() of its recorded legs
 
 
 func _init() -> void:
@@ -45,33 +49,55 @@ func _init() -> void:
 		_load()
 
 
-## Rotation-invariant description of a 3-leg triangle: sorted sides, winding
-## (a board cannot be flipped over, so a mirrored triangle is not the board)
-## and the heading used to read the rotation.
+## Rotation-invariant description of a 3-leg triangle:
+##   pts   the legs in one fixed turning order (a board cannot be flipped over)
+##   cyc   the side opposite each of those legs, in that order
+##   sig   the sides sorted (for the size checks)
+## Matching walks the legs round (the three ways to start, same turning order) and keeps the
+## best fit, so it never depends on which side happens to measure longest. (It used to
+## sort the sides first and read the turning order from that: a board with two nearly equal
+## sides then flipped between "fits" and "mirror image" with a few mm of frame noise, so it
+## was only recognised at some angles.)
 static func describe(p: Array[Vector2]) -> Dictionary:
-	var opp: Array = []                                   # [side length, opposite leg]
-	for i in 3:
-		opp.append([p[(i + 1) % 3].distance_to(p[(i + 2) % 3]), p[i]])
-	opp.sort_custom(func(a, b): return a[0] < b[0])
-	var s: Vector2 = opp[0][1]
-	var m: Vector2 = opp[1][1]
-	var l: Vector2 = opp[2][1]
-	return {
-		"sig": [opp[0][0], opp[1][0], opp[2][0]],
-		"turn": signf((m - s).cross(l - s)),
-		"angle": (l - s).angle(),
-	}
+	var q: Array[Vector2] = [p[0], p[1], p[2]]
+	if (q[1] - q[0]).cross(q[2] - q[0]) < 0.0: q = [p[0], p[2], p[1]]
+	var cyc := []
+	for i in 3: cyc.append(q[(i + 1) % 3].distance_to(q[(i + 2) % 3]))
+	var sig := cyc.duplicate()
+	sig.sort()
+	return {"pts": q, "cyc": cyc, "sig": sig}
+
+
+## The best way round to lay triangle `d` on recording `r`: [worst side error (px), shift]
+## (leg i of the recording is leg (i + shift) % 3 of `d`).
+static func _fit(d: Dictionary, r: Dictionary) -> Array:
+	var best := [INF, 0]
+	for j in 3:
+		var e := 0.0
+		for i in 3: e = maxf(e, absf(float(d.cyc[(i + j) % 3]) - float(r.cyc[i])))
+		if e < best[0]: best = [e, j]
+	return best
 
 
 ## Compares a triangle with the recording in slot b (both in pixels). Worst side error in mm.
 func error_mm(d: Dictionary, b: String, mm_per_px: float) -> float:
-	var r: Dictionary = _shapes[b]
-	if d.turn != r.turn:
-		return INF
-	var e := 0.0
+	return float(_fit(d, _shapes[b])[0]) * mm_per_px
+
+
+## How far triangle `d` is turned from recording `r` (radians), from all three legs about
+## their centre, laid on each other the best way round.
+static func rotation(d: Dictionary, r: Dictionary) -> float:
+	var j: int = _fit(d, r)[1]
+	var cd: Vector2 = (d.pts[0] + d.pts[1] + d.pts[2]) / 3.0
+	var cr: Vector2 = (r.pts[0] + r.pts[1] + r.pts[2]) / 3.0
+	var cross := 0.0
+	var dot := 0.0
 	for i in 3:
-		e = maxf(e, absf(float(d.sig[i]) - float(r.sig[i])) * mm_per_px)
-	return e
+		var a: Vector2 = r.pts[i] - cr
+		var b: Vector2 = d.pts[(i + j) % 3] - cd
+		cross += a.cross(b)
+		dot += a.dot(b)
+	return atan2(cross, dot)
 
 
 ## Returns ["A", error, rotation] or [] when no recorded board fits clearly.
@@ -90,7 +116,7 @@ func identify(p: Array[Vector2], mm_per_px: float) -> Array:
 			e2 = e
 	if best == "" or e1 > TOLERANCE_MM or e2 - e1 < MARGIN_MM:
 		return []
-	return [best, e1, wrapf(float(d.angle) - float(_shapes[best].angle), -PI, PI)]
+	return [best, e1, wrapf(rotation(d, _shapes[best]), -PI, PI)]
 
 
 # --------------------------------------------------------- recording ------

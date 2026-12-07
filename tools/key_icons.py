@@ -1,12 +1,14 @@
-"""Cut the six home icons out of their flat magenta background.
+"""Cut icons out of their flat magenta background and lay them on a clean grid.
 
-    python tools/key_icons.py
+    python tools/key_icons.py                                  (the home skill icons)
+    python tools/key_icons.py <source.png> <target.png> <columns> <rows>
 
-Reads  assets/images/launcher/home_icons.png      (3 x 2 icons on #FF00FF)
-Writes assets/images/launcher/home_icons_3x2.png  (3 x 2 cells of 512 px, transparent)
+Default: reads assets/images/launcher/home_icons.png (3 x 2 icons on #FF00FF) and
+writes home_icons_3x2.png (3 x 2 cells of 512 px, transparent).
 Each icon is trimmed, scaled to fit 440 px and centred in its cell.
-A single redone icon (see OVERRIDES) replaces its cell when the file exists.
+For the default sheet, a single redone icon (see OVERRIDES) replaces its cell.
 """
+import sys
 from pathlib import Path
 
 from PIL import Image
@@ -40,12 +42,16 @@ def key(image: Image.Image) -> Image.Image:
 
 
 def main() -> None:
-    sheet = key(Image.open(SOURCE))
-    out = Image.new("RGBA", (CELL * 3, CELL * 2), (0, 0, 0, 0))
-    w, h = sheet.width / 3, sheet.height / 2
-    for row in range(2):
-        for col in range(3):
-            override = OVERRIDES.get((row, col))
+    source, target, cols, rows, overrides = SOURCE, TARGET, 3, 2, OVERRIDES
+    if len(sys.argv) == 5:
+        source, target = ROOT / sys.argv[1], ROOT / sys.argv[2]
+        cols, rows, overrides = int(sys.argv[3]), int(sys.argv[4]), {}
+    sheet = key(Image.open(source))
+    out = Image.new("RGBA", (CELL * cols, CELL * rows), (0, 0, 0, 0))
+    w, h = sheet.width / cols, sheet.height / rows
+    for row in range(rows):
+        for col in range(cols):
+            override = overrides.get((row, col))
             if override and override.exists():
                 cell = key(Image.open(override))
             else:
@@ -57,8 +63,8 @@ def main() -> None:
             scale = FIT / max(icon.size)
             icon = icon.resize((round(icon.width * scale), round(icon.height * scale)), Image.LANCZOS)
             out.alpha_composite(icon, (col * CELL + (CELL - icon.width) // 2, row * CELL + (CELL - icon.height) // 2))
-    out.save(TARGET)
-    print("saved", TARGET)
+    out.save(target)
+    print("saved", target)
 
 
 if __name__ == "__main__":

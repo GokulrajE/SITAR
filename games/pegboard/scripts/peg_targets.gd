@@ -11,7 +11,8 @@ const Library = preload("res://games/pegboard/scripts/peg_library.gd")
 const Tracker = preload("res://games/pegboard/scripts/peg_tracker.gd")
 const Art = preload("res://games/pegboard/scripts/peg_art.gd")
 const Sfx = preload("res://games/dosa/scripts/sfx.gd")
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
+const Profile = preload("res://scripts/core/profile.gd")
 const ICONS := preload("res://assets/images/cognitive/shared/ui_icons_4x4.png")
 const CHIME := "res://assets/images/dosa_early_late_vfx_and_sounds/sounds/03_perfect_pick_chime.wav"
 const SAVE := "user://peg_targets_progress.cfg"
@@ -130,6 +131,7 @@ func step(delta: float) -> void:
 		if cfg.life > 0.0 and _t - t.born > cfg.life:
 			t.gone = _t
 			missed += 1
+			Session.target_missed(int(t.get("n", 0)), t.pos, {"object": t.kind, "reason": "went away"})
 	targets = targets.filter(func(t): return t.gone < 0.0 or _t - t.gone < 0.6)
 	_check_boards()
 	if game == 0:
@@ -171,9 +173,12 @@ func _spawn() -> void:
 	var pos := _free_spot()
 	var vel := Vector2.from_angle(_rng.randf() * TAU) * float(settings().get("speed", 0.0))
 	var life: float = settings().life
-	targets.append({"pos": pos, "vel": vel, "kind": kind, "born": _t, "life": life, "caught_at": -1.0, "gone": -1.0, "shake": 0.0})
+	targets.append({"pos": pos, "vel": vel, "kind": kind, "born": _t, "life": life, "caught_at": -1.0, "gone": -1.0, "shake": 0.0,
+		"n": spawned + 1})
 	_last_pos = pos
 	spawned += 1
+	# Recording (Session): each spot (or bubble) is a target.
+	Session.target_shown(spawned, pos, R, {"object": kind})
 
 
 ## A place away from other targets, standing boards and the last spot.
@@ -183,6 +188,7 @@ func _free_spot() -> Vector2:
 	var best_room := -1.0
 	for i in 40:
 		var p := Vector2(_rng.randf_range(area.position.x, area.end.x), _rng.randf_range(area.position.y, area.end.y))
+		if not Profile.reachable(p, level): continue
 		var room := p.distance_to(_last_pos) * 0.5
 		for t in live():
 			room = minf(room, p.distance_to(t.pos) - R * 2.4)
@@ -193,7 +199,7 @@ func _free_spot() -> Vector2:
 		if room > best_room:
 			best_room = room
 			best = p
-	return best
+	return Profile.fit_one(best, level, R)
 
 
 func _drift(t: Dictionary, delta: float) -> void:
@@ -252,6 +258,7 @@ func _check_boards() -> void:
 		elif not resting(b) and not is_same(_wrong.get(b), on):
 			_wrong[b] = on
 			errors += 1
+			Session.target_missed(int(on.get("n", 0)), at, {"object": on.kind, "board": b, "placed": object})
 			on.shake = 0.5
 			Sfx.play(get_tree(), "res://assets/audio/error_001.ogg", -8.0)
 			if on.kind == HAND:
@@ -283,6 +290,7 @@ func _on_unsure(_centre: Vector2) -> void:
 func _catch(t: Dictionary) -> void:
 	t.caught_at = _t
 	t.gone = _t
+	Session.target_hit(int(t.get("n", 0)), t.pos, {"object": t.kind, "seconds": snappedf(_t - float(t.born), 0.01)})
 	caught += 1
 	Sfx.play(get_tree(), CHIME if game == 0 or t.kind != HAND else "res://assets/audio/select_001.ogg")
 	for i in 22:

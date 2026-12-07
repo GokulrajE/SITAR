@@ -2,7 +2,7 @@
 
 [ext_resource type="Shader" path="res://assets/shaders/soft_glow.gdshader" id="halo_shader"]
 
-[ext_resource type="Script" path="res://scripts/shared/actor_3d.gd" id="logic"]
+[ext_resource type="Script" path="res://scripts/common/actor_3d.gd" id="logic"]
 
 [sub_resource type="StandardMaterial3D" id="porcelain"]
 albedo_color = Color(0.84, 0.94, 0.98, 1)

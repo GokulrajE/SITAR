@@ -31,7 +31,7 @@ func capture() -> void:
 	await snap("ocean_collect")
 	game.queue_free()
 	await process_frame
-	var library = load("res://scenes/ui/launcher.tscn").instantiate()
+	var library = load("res://scenes/ui/choose_game.tscn").instantiate()
 	viewport.add_child(library)
 	await snap("library_with_ocean")
 	library.queue_free()

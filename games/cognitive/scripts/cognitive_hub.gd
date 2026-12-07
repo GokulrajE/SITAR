@@ -3,11 +3,12 @@ extends Control
 ## Each game has its own scene (memory_meadow, melody_steps, focus_finder.tscn)
 ## that sets `game`. Menus, pause and results come from the shared game shell.
 ## All delayed gameplay advances through _process, so pause freezes every phase.
+const Profile = preload("res://scripts/core/profile.gd")
 const Art = preload("res://games/cognitive/scripts/cognitive_art.gd")
 const Tile = preload("res://games/cognitive/scripts/cognitive_tile_2d.gd")
-const TouchButtons = preload("res://scripts/shared/touch_buttons.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const Fx = preload("res://games/cognitive/scripts/cognitive_fx.gd")
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
 const LEVEL_NOTES := [["4 pairs, no clock", "6 pairs, 3 minutes", "8 pairs, 2 minutes"],
 	["4 notes, slow", "6 notes", "8 notes, fast"],
 	["5 objects", "8 objects", "12 look-alikes"]]
@@ -173,8 +174,24 @@ func make_board() -> void:
 		board.add_child(tile)
 		tile.appear(0.15 + 0.05 * index)
 		buttons.append(tile)
+	_fit_to_patient(pitch)
 	target_tile.reduced_motion = reduced_motion
 	target_tile.hide()
+
+
+## The patient profile: cards no smaller than the targets the patient hits reliably (but
+## never overlapping), and the grid inside their reach for this level. No assessment: no change.
+func _fit_to_patient(pitch: Vector2) -> void:
+	if buttons.is_empty(): return
+	var side := minf(maxf(buttons[0].side, Profile.min_target_px()), minf(pitch.x, pitch.y) * 0.98)
+	var centres := []
+	for tile in buttons:
+		tile.side = side
+		centres.append(board.global_position + tile.position)
+	var fit := Profile.fit_sized(centres, Vector2(side, side), difficulty)
+	for index in buttons.size():
+		buttons[index].side = fit.item.x
+		buttons[index].position = fit.centres[index] - board.global_position
 
 
 func _tile_side(pitch: Vector2, rows: int) -> float:
@@ -257,6 +274,8 @@ func start_session() -> void:
 	else:
 		status_label.text = "Find a pair"
 		host.play_once("water")
+		# Recording: each pair to find is a target.
+		for pair in cards.size() / 2: Session.target_shown(pair + 1, Vector2.INF, 0.0, {"pairs": cards.size() / 2})
 	update_hud()
 
 
@@ -294,10 +313,17 @@ func _process(delta: float) -> void:
 
 func on_tile(index: int) -> void:
 	if state != "playing" or phase != "": return
+	var tried := attempts
+	var right := correct
 	match mode:
 		0: _on_flower(index)
 		1: _on_musician(index)
 		2: _on_disc(index)
+	# Recording (Session): every attempt is a hit (right) or a miss (wrong).
+	if attempts > tried:
+		var info := {"tile": index}
+		if correct > right: Session.target_hit(attempts, buttons[index].global_position, info)
+		else: Session.target_missed(attempts, buttons[index].global_position, info)
 	update_hud()
 
 
@@ -393,6 +419,8 @@ func _celebrate(first: String) -> void:
 
 func next_sequence() -> void:
 	sequence.append(randi_range(0, 5))
+	# Recording: each tune to repeat is a target, its notes in Misc.
+	Session.target_shown(sequence.size(), Vector2.INF, 0.0, {"notes": sequence.duplicate()})
 	begin_playback()
 
 
@@ -450,6 +478,9 @@ func next_focus() -> void:
 		buttons[index].reveal(true, false)
 		buttons[index].flip_in(0.025 * index)
 	target_tile.set_icon(target)
+	# Recording: the tile to find is the target.
+	var at := cards.find(target)
+	Session.target_shown(correct + 1, buttons[at].global_position if at >= 0 else Vector2.INF, 0.0, {"tile": at})
 	target_tile.flip_in(0.0)
 	target_tile.show()
 	status_label.text = "Find this object"

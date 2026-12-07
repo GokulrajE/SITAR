@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://scripts/shared/game_effect.gd" id="logic"]
+[ext_resource type="Script" path="res://scripts/common/game_effect.gd" id="logic"]
 
 [sub_resource type="StandardMaterial3D" id="energy"]
 albedo_color = Color(0.25, 0.95, 1, 1)

@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://scripts/shared/display_controls.gd" id="logic"]
+[ext_resource type="Script" path="res://scripts/common/display_controls.gd" id="logic"]
 
 [node name="DisplayControls" type="HBoxContainer" unique_id=570506888]
 theme_override_constants/separation = 12

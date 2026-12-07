@@ -1,11 +1,11 @@
 extends SceneTree
 var checked := 0
 func _initialize() -> void:
-	for folder in ["res://games", "res://scenes", "res://assets/themes"]:
+	for folder in ["res://games", "res://assessments", "res://device_tools", "res://scenes", "res://assets/themes"]:
 		check_folder(folder)
-	for legacy in ["res://main.tscn", "res://sitar_game.tscn"]:
-		if ResourceLoader.exists(legacy): assert(load(legacy) != null)
-	print("PASS: %d relocated scenes and themes load, including original hand-tracking scenes" % checked)
+	# unused scenes live in archive/, which Godot ignores
+	assert(FileAccess.file_exists("res://archive/.gdignore"), "archive/ must stay ignored by Godot")
+	print("PASS: %d scenes and themes load (games, assessments, device tools, scenes, themes)" % checked)
 	quit()
 func check_folder(path: String) -> void:
 	for file in DirAccess.get_files_at(path):

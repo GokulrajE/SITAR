@@ -8,7 +8,7 @@ extends Control
 ## Input: the IR frame gives taps (via the board tracker), raw contacts (for sweeping,
 ## holding and turning by hand) and standing boards with their angle.
 
-const Shell = preload("res://scripts/shared/game_shell.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
 const Library = preload("res://games/pegboard/scripts/peg_library.gd")
 const Tracker = preload("res://games/pegboard/scripts/peg_tracker.gd")
 const Sheet = preload("res://games/journey/scripts/sheet.gd")

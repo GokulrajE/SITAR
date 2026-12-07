@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://scripts/shared/game_effect.gd" id="logic"]
+[ext_resource type="Script" path="res://scripts/common/game_effect.gd" id="logic"]
 [ext_resource type="FontFile" path="res://assets/fonts/Nunito-SemiBold.ttf" id="font"]
 
 [sub_resource type="StandardMaterial3D" id="glow"]

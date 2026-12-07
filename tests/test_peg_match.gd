@@ -143,7 +143,7 @@ func test_recognition() -> void:
 		"the same board recorded with another object replaces it")
 	var close: Array[Vector2] = []
 	close.assign(legs("A", Vector2(300, 300), 0.0))
-	close[0] += Vector2(14, 0)                       # about 7 mm off board A: too similar
+	close[0] += Vector2(12, 0)                       # under 6 mm off board A: too similar
 	check(lib.record("cone", close, k).get("error") == "clash", "a too-similar board is refused")
 	var tiny: Array[Vector2] = [Vector2(0, 0), Vector2(10, 0), Vector2(0, 10)]
 	check(lib.record("cone", tiny, k).get("error") == "size", "three fingers close together are not a board")
@@ -173,8 +173,8 @@ func test_setup() -> void:
 		put(s, pair[0], SPOT + Vector2(20, -10), randf() * 360.0, 0.5)
 		setup_step(s, 0.3)
 		check(s.captured.is_empty(), "legs are captured only once they stand still")
-		setup_step(s, 0.6)
-		check(s.captured.size() == 3, "set-up captures the board's three legs")
+		setup_step(s, 1.3)
+		check(s.captured.size() == 3, "set-up captures the board's three legs (averaged over 1.5 s)")
 		var at: Vector2 = s.icon_pos(Library.OBJECTS.keys().find(pair[1]))
 		check(s.menu.is_open, "capturing a board opens the choices")
 		tap(s, Vector2(150, 300))                         # empty glass
@@ -217,7 +217,7 @@ func test_setup() -> void:
 		for y in range(180, 1000, 135):
 			s.tracker._down(90, Vector2(100 if x > 700 else 1450, 600))
 			put(s, "A", Vector2(x, y), 33.0)
-			setup_step(s, 0.8)
+			setup_step(s, 1.7)
 			s._sync_menu()
 			var ok: bool = s.captured.size() == 3 and s.menu.is_open
 			if ok:
@@ -236,10 +236,10 @@ func test_setup() -> void:
 	print("set-up: board tried in ", tried, " places")
 	# A refused choice keeps the menu open.
 	var close_at := legs("A", SPOT, 0.0)
-	close_at[0] += Vector2(14, 0)                          # too like board A
+	close_at[0] += Vector2(12, 0)                          # too like board A
 	for i in 3:
 		s.tracker._down(60 + i, close_at[i])
-	setup_step(s, 0.9)
+	setup_step(s, 1.7)
 	var before: Dictionary = s.lib.assigned.duplicate()
 	tap(s, s.icon_pos(Library.OBJECTS.keys().find("square")))
 	check(s.lib.assigned == before and s.menu.is_open, "a refused choice keeps the menu open")
@@ -250,7 +250,7 @@ func test_setup() -> void:
 	setup_step(s, 0.6)
 	# The ring's clear button forgets the standing board.
 	put(s, "C", SPOT)
-	setup_step(s, 0.9)
+	setup_step(s, 1.7)
 	s._sync_menu()
 	await wait(1.0)
 	await shot(s, "clear_option")
@@ -265,8 +265,16 @@ func test_setup() -> void:
 	touch.position = s.card_rect(0).get_center()
 	s._input(touch)
 	check(s.lib.object_of("A") == "", "card tap removes a recording")
-	s.start_fresh()
-	check(s.lib.objects().is_empty(), "start fresh")
+	# A finger (not a mouse) on "Start fresh" in the top bar presses it.
+	var fresh: Button = s.find_children("*", "Button", true, false).filter(func(b): return b.text == "Start fresh")[0]
+	var finger := InputEventScreenTouch.new()
+	finger.index = 3
+	finger.pressed = true
+	finger.position = fresh.get_global_rect().get_center()
+	s._input(finger)
+	finger.pressed = false
+	s._input(finger)
+	check(s.lib.objects().is_empty(), "a finger on Start fresh clears the recordings")
 
 func test_game() -> void:
 	var g = await open("res://games/pegboard/scenes/peg_match.tscn")

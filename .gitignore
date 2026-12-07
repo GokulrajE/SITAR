@@ -39,3 +39,4 @@ assets/images/dosa_wide_rim_fire_png.zip
 # Full-size art from the image generator; the game uses the copies made by
 # tools/build_journey_assets.py
 art_source/
+__pycache__/

@@ -5,6 +5,7 @@ extends Control
 ##   2. Its three legs are captured; the object choices sweep out, tap one.
 ## The leg pattern is saved for that object. "Start fresh" forgets every
 ## recording, so the boards can be recorded again whenever they change.
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 
 const Library = preload("res://games/pegboard/scripts/peg_library.gd")
 const Tracker = preload("res://games/pegboard/scripts/peg_tracker.gd")
@@ -20,7 +21,9 @@ const OBJECT_MM := 46.0                   # room the standing board needs
 const NIGHT := Color("0e1830")            # calm and dim: less glare on a flat TV
 const DUSK := Color("21365a")
 const SOFT := Color(1, 1, 1, 0.6)
-const STEADY := 0.6                       # seconds three legs must stay still
+## Seconds three legs must stay still; their places over that time are averaged, as the
+## touch test does, so one jittery frame does not become the recording.
+const STEADY := 1.5
 const DONE_SCENE := "res://games/pegboard/scenes/peg_match.tscn"
 
 ## The game that opened set-up; "Done" goes back there.
@@ -33,6 +36,8 @@ var spot := Vector2.ZERO                  # centre of the ring of choices
 var _captured_at := 0.0
 var _seen: Array[Vector2] = []
 var _seen_since := 0.0
+var _sum: Array[Vector2] = []             # the legs' places added up while still
+var _samples := 0
 var _empty_since := 0.0
 var _t := 0.0
 var _note := ""
@@ -53,16 +58,24 @@ func _ready() -> void:
 	tracker.area = Rect2(0, TOP, 1920.0 - SIDE, 1080.0 - TOP)
 	add_child(tracker)
 	tracker.tapped.connect(_on_tapped)
-	Art.button(self, "Home", Rect2(36, 24, 150, 64), func(): get_tree().change_scene_to_file("res://scenes/ui/launcher.tscn"), Color("5c7a99"))
+	Art.button(self, "Back" if back_to != "" else "Home", Rect2(36, 24, 150, 64),
+		func(): _leave("res://scenes/ui/choose_game.tscn"), Color("5c7a99"))
 	Art.button(self, "Start fresh", Rect2(1290, 24, 240, 64), start_fresh, Color("ef6c00"))
 	_done = Art.button(self, "Done", Rect2(1555, 24, 330, 64),
-		func(): get_tree().change_scene_to_file(back_to if back_to != "" else DONE_SCENE))
+		func(): _leave(DONE_SCENE))
 	menu = Menu.new()
 	menu.setup(lib)
 	add_child(menu)
 	menu.chosen.connect(_on_chosen)
 	menu.landed.connect(_on_landed)
 	menu.cleared.connect(func(): remove(captured_slot()))
+
+
+## Back to the screen that opened set-up (or `fallback`), once.
+func _leave(fallback: String) -> void:
+	var to := back_to if back_to != "" else fallback
+	back_to = ""
+	get_tree().change_scene_to_file(to)
 
 
 func _process(delta: float) -> void:
@@ -133,8 +146,9 @@ func board_centre() -> Vector2:
 	return (captured[0] + captured[1] + captured[2]) / 3.0
 
 
-## Captures the legs once exactly three contacts stand still close together;
-## forgets them when nothing has touched that place for a moment.
+## Captures the legs once exactly three contacts have stood still close together for
+## STEADY (each leg's place averaged over that time); forgets them when nothing has
+## touched that place for a moment.
 func watch(_delta: float) -> void:
 	if captured.size() == 3:
 		var c := board_centre()
@@ -151,20 +165,40 @@ func watch(_delta: float) -> void:
 		return
 	var moved := _seen.size() != 3
 	if not moved:
+		pts = _same_order(pts, _seen)
 		for i in 3:
 			if pts[i].distance_to(_seen[i]) > 4.0:
 				moved = true
 	if moved:
 		_seen = pts
 		_seen_since = _t
+		_sum = pts.duplicate()
+		_samples = 1
 		return
+	for i in 3: _sum[i] += pts[i]
+	_samples += 1
 	if _t - _seen_since >= STEADY:
-		captured = pts.duplicate()
+		var avg: Array[Vector2] = []
+		for i in 3: avg.append(_sum[i] / float(_samples))
+		captured = avg
 		_empty_since = _t
 		_captured_at = _t
 		_capture_no += 1
 		spot = _ring_spot(board_centre())
 		Sfx.play(get_tree(), "res://assets/audio/open_001.ogg")
+
+
+## `pts` reordered so each leg sits where it was in `ref` (the nearest one).
+static func _same_order(pts: Array[Vector2], ref: Array[Vector2]) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var left := pts.duplicate()
+	for r in ref:
+		var best := 0
+		for j in left.size():
+			if left[j].distance_to(r) < left[best].distance_to(r): best = j
+		out.append(left[best])
+		left.remove_at(best)
+	return out
 
 
 func ring_radius() -> float:
@@ -258,6 +292,15 @@ func choose(object: String) -> bool:
 # Removing a recording: tap its card on the right (mouse or finger; the cards
 # are outside the tracker's area, so this listens to touches directly).
 func _input(e: InputEvent) -> void:
+	if TouchButtons.is_noise(e): return   # frame copies and ghost doubles
+	# A finger on the IR frame does not press Godot buttons by itself (the mouse copy
+	# is stopped), so the buttons in the top bar are pressed here.
+	if TouchButtons.is_finger_down(e) and e.position.y < TOP:
+		var hit := TouchButtons.button_at(self, e.position)
+		if hit:
+			get_viewport().set_input_as_handled()
+			TouchButtons.press(hit)
+			return
 	var at := Vector2(-1, -1)
 	if e is InputEventScreenTouch and e.pressed:
 		at = e.position

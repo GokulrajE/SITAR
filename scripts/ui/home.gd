@@ -1,0 +1,734 @@
+extends Control
+## SITAR Home, the start screen (scenes/ui/launcher.tscn). Frosted glass over a calm
+## gradient. States:
+##   patients   welcome card + one tile per patient (tap = log in, no PIN) + Register
+##   menu       the patient's menu: Play games or Assessments, and Done.
+##              A patient without an assessment goes straight to Assessments.
+##   new_id     register, step 1: the therapist types the patient ID on the on-screen
+##              keyboard (hospital or study number; no automatic numbers, no names)
+##   form       register, step 2 (details), or edit a patient (configdata.csv)
+##   therapist  hold the SITAR logo for HOLD_SECONDS: edit patients, practice, mm grid
+## The gear at the top right (every state) opens Settings: record the boards, touch
+## tools, mm grid, full screen, sound and credits.
+const UiKit = preload("res://scripts/ui/ui_kit.gd")
+const Patients = preload("res://scripts/core/patient_store.gd")
+const Store = preload("res://scripts/core/store.gd")
+const Table = preload("res://scripts/core/table.gd")
+const Art = preload("res://scripts/common/launcher_art.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
+
+const CHOOSE_GAME := "res://scenes/ui/choose_game.tscn"
+const ASSESSMENTS := "res://scenes/ui/assessments.tscn"
+const MM_GRID := "res://device_tools/scenes/mm_grid.tscn"
+const PEG_SETUP := "res://games/pegboard/scenes/peg_setup.tscn"
+const TOUCH_TEST := "res://device_tools/scenes/peg_test.tscn"
+const TOUCH_LAB := "res://device_tools/scenes/touch_lab.tscn"
+const CREDITS := "Original 3D assets: Nova, drones, golden seeds and night courtyards.
+Ocean boat: Kenney Watercraft Kit · Dolphin: Quaternius Fish Pack — CC0
+Garden models: Kenney Nature Kit — CC0 (kenney.nl/assets/nature-kit)
+
+Sound effects: Kenney Interface Sounds — CC0
+Typeface: Nunito — SIL Open Font License 1.1
+Sensory sounds: alex36917, Luftrum (CC BY 4.0), SDLx (CC BY 3.0)
+CC0 sounds: kvgarlic, AntumDeluge, Tozan, Joseph SARDIN
+Audio edits: Porrumentzio; full sources in docs/SENSORY_GAMES.md
+
+Cognitive games are practice, not a validated medical treatment.
+Source links and licenses: docs/ASSET_CREDITS.md"
+const HERO := "res://assets/images/launcher/home_hero.png"
+const ASSESS_PICTURE := "res://docs/images/assessment/as_reach_map.png"
+const HOLD_SECONDS := 1.5
+## Where a long press opens therapist mode: the logo and the word SITAR.
+const HOLD_AREA := Rect2(0, 0, 330, 96)
+
+var state := ""
+var _page: Control
+var _message: Label
+var _logo: Control
+var _title: Label
+## Top-left "back" on every screen except the patient tiles.
+var _back: Button
+var _form := {}
+## The patient being edited ("" while registering a new one), and where the form goes back to.
+var _editing := ""
+var _form_back := "patients"
+## Registering: the patient ID typed in step 1, its field and the hint under it.
+var _new_id := ""
+var id_field: LineEdit
+var _id_hint: Label
+var _hold_index := -2           # -2 nothing held, -1 mouse, else a touch index
+var _held := 0.0
+## Settings: the gear in the top bar and the panel it opens ("" closed, "main", "credits").
+var settings := ""
+## Set by a tool opened from settings (the touch test) on its way back: settings open again.
+static var reopen_settings := false
+var _gear: Button
+var _settings_layer: Control
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	var bg := Art.new()
+	bg.kind = "space"
+	bg.size = Vector2(1920, 1080)
+	add_child(bg)
+	var bar := Art.new()
+	bar.kind = "bar"
+	bar.size = Vector2(1920, 96)
+	add_child(bar)
+	_logo = Art.new()
+	_logo.kind = "logo"
+	_logo.position = Vector2(24, 0)
+	_logo.size = Vector2(90, 96)
+	_logo.pivot_offset = Vector2(45, 48)
+	add_child(_logo)
+	_title = UiKit.label("SITAR", 40)
+	_title.position = Vector2(128, 22)
+	add_child(_title)
+	_back = UiKit.button("‹  back", go_back, 170, 68, 26)
+	_back.position = Vector2(24, 14)
+	add_child(_back)
+	# The same soft-3D glass gear as in the assessments (reach tools sheet, cell 0).
+	_gear = UiKit.round_icon(UiKit.sheet_cell(GEAR_SHEET, 3, 2, 0), "", open_settings, 84.0)
+	_gear.tooltip_text = "Settings"
+	_gear.position = Vector2(1812, 6)
+	add_child(_gear)
+	_message = UiKit.label("", 24, UiKit.ACCENT)
+	_message.position = Vector2(60, 1030)
+	add_child(_message)
+	_page = Control.new()
+	_page.position = Vector2(60, 126)
+	_page.size = Vector2(1800, 890)
+	add_child(_page)
+	Store.write_device(Table.WIDTH_MM, get_viewport().get_visible_rect().size)
+	# Back from the games or the assessments: the patient's menu. Practice ends here.
+	if Session.recording(): show_state("menu")
+	else:
+		if Session.practice: Session.finish()
+		show_state("patients")
+	if reopen_settings:
+		reopen_settings = false
+		open_settings.call_deferred()
+
+
+func _input(event: InputEvent) -> void:
+	_watch_hold(event)
+	# Take the viewport first: a button may change the scene and take this node out of the tree.
+	var viewport := get_viewport()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F11: toggle_fullscreen()
+		elif event.keycode == KEY_ESCAPE and settings != "": close_settings()
+		return
+	# Open settings keep touches away from the screen behind: the icons, the gear, or
+	# anywhere else folds the fan back (the credits card stays until its back button).
+	if settings == "":
+		if UiKit.handle_touch(self, event): viewport.set_input_as_handled()
+		return
+	if not TouchButtons.is_finger_down(event): return
+	viewport.set_input_as_handled()
+	# The gear first: the icons start under it and slide out.
+	var hit: BaseButton = _gear if _gear.get_global_rect().has_point(event.position) else TouchButtons.button_at(_settings_layer, event.position)
+	if hit: TouchButtons.press(hit)
+	elif settings == "main" and not (_box and _box.get_global_rect().has_point(event.position)): close_settings()
+
+
+## A long press on the logo opens therapist mode.
+func _watch_hold(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed and HOLD_AREA.has_point(event.position) and _hold_index == -2:
+			_hold_index = event.index
+			_held = 0.0
+		elif not event.pressed and event.index == _hold_index:
+			_hold_index = -2
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.device != InputEvent.DEVICE_ID_EMULATION:
+		if event.pressed and HOLD_AREA.has_point(event.position) and _hold_index == -2:
+			_hold_index = -1
+			_held = 0.0
+		elif not event.pressed and _hold_index == -1:
+			_hold_index = -2
+
+
+func _process(delta: float) -> void:
+	if _hold_index == -2 or state != "patients":
+		_logo.scale = Vector2.ONE
+		return
+	_held += delta
+	_logo.scale = Vector2.ONE * (1.0 + 0.15 * minf(_held / HOLD_SECONDS, 1.0))
+	if _held >= HOLD_SECONDS:
+		_hold_index = -2
+		show_state("therapist")
+
+
+func show_state(next: String) -> void:
+	state = next
+	_message.text = ""
+	for child in _page.get_children(): child.queue_free()
+	var root := next == "patients"
+	_back.visible = not root
+	_logo.visible = root
+	_title.position.x = 128 if root else 220
+	_title.text = {"menu": "SITAR   ·   " + Session.patient_code(), "form": "SITAR   ·   patient details",
+		"new_id": "SITAR   ·   register a patient", "therapist": "SITAR   ·   therapist"}.get(next, "SITAR")
+	call("_build_" + next)
+
+
+## Back: from the menu (ends the session), the form or therapist mode to the patient tiles.
+func go_back() -> void:
+	match state:
+		"menu": end_session()
+		"new_id": show_state(_form_back)
+		"form": show_state("new_id" if _editing == "" else _form_back)
+		_: show_state("patients")
+
+
+func _say(text: String) -> void:
+	_message.text = text
+	_message.modulate.a = 0.0
+	create_tween().tween_property(_message, "modulate:a", 1.0, 0.25)
+
+
+# ---------------------------------------------------------------- small helpers
+
+func _vbox(sep := 20) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", sep)
+	return box
+
+
+func _hbox(sep := 20) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", sep)
+	return row
+
+
+func _heading(parent: Control, text: String, line := "", width := 1400.0) -> void:
+	parent.add_child(UiKit.label(text, 44))
+	if line != "": parent.add_child(UiKit.label(line, 24, UiKit.MUTED, width))
+
+
+## A picture in a rounded frame, cropped to fill it.
+func _picture(path: String, frame_size: Vector2, radius := 22) -> Control:
+	var frame := Panel.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color.WHITE        # the clip mask: children show where this is opaque
+	style.set_corner_radius_all(radius)
+	frame.add_theme_stylebox_override("panel", style)
+	frame.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+	frame.custom_minimum_size = frame_size
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(path):
+		var pic := TextureRect.new()
+		pic.texture = load(path)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_child(pic)
+	return frame
+
+
+## The patient's own colour, as a dot.
+func _dot(colour: Color, side := 32.0) -> Panel:
+	var dot := Panel.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = colour
+	style.set_corner_radius_all(int(side / 2.0))
+	dot.add_theme_stylebox_override("panel", style)
+	dot.custom_minimum_size = Vector2(side, side)
+	dot.size = Vector2(side, side)
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return dot
+
+
+## A small marigold pill ("Due", "First step").
+func _pill(text: String) -> Control:
+	var pill := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = UiKit.ACCENT
+	style.set_corner_radius_all(18)
+	style.content_margin_left = 16
+	style.content_margin_right = 16
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	pill.add_theme_stylebox_override("panel", style)
+	pill.add_child(UiKit.label(text, 22, Color("1b2a35")))
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return pill
+
+
+## A grid of patient tiles; `on_tap` gets the patient ID.
+func _patient_grid(parent: Control, on_tap: Callable, with_status: bool, columns := 3, tile_size := Vector2(330, 130)) -> int:
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 20)
+	parent.add_child(grid)
+	var i := 0
+	for entry in Patients.patients():
+		var id := str(entry.patient_id)
+		var line := "%s arm" % str(entry.affected_arm).capitalize()
+		if with_status:
+			match Patients.assessment_state(id):
+				"needed": line = "First: reach check"
+				"due": line = "Reach check due"
+		var b := UiKit.tile(UiKit.PATIENT, id, line, on_tap.bind(id), tile_size)
+		var dot := _dot(Color(str(entry.tile_colour)), 26)
+		dot.position = Vector2(tile_size.x - 44, 18)
+		b.add_child(dot)
+		grid.add_child(b)
+		UiKit.appear(b, 0.05 + i * 0.03)
+		i += 1
+	return i
+
+
+# ---------------------------------------------------------------- patients (log in, register)
+
+func _build_patients() -> void:
+	# Left: a welcome card with the picture and the way to register.
+	var welcome := UiKit.card(Vector2(640, 890), UiKit.GLASS, 22)
+	_page.add_child(welcome)
+	UiKit.appear(welcome)
+	var w := _vbox(18)
+	welcome.add_child(w)
+	w.add_child(_picture(HERO, Vector2(596, 430)))
+	w.add_child(UiKit.label("Welcome to SITAR", 44))
+	w.add_child(UiKit.label("Practice at the table, a little every day.", 26, UiKit.MUTED, 580))
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	w.add_child(spacer)
+	w.add_child(UiKit.tile(UiKit.NEW_PATIENT, "Register a patient", "New here? Sign up with a number", start_new, Vector2(596, 140)))
+	# Right: who is practising today.
+	var people := UiKit.card(Vector2(1120, 890), UiKit.GLASS, 28)
+	people.position = Vector2(680, 0)
+	_page.add_child(people)
+	UiKit.appear(people, 0.08)
+	var p := _vbox(14)
+	people.add_child(p)
+	_heading(p, "Who is practising today?", "Tap your number.", 1000)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(1064, 700)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	p.add_child(scroll)
+	if _patient_grid(scroll, choose_patient, true) == 0:
+		scroll.queue_free()
+		p.add_child(UiKit.label("No patients yet. Tap “Register a patient” to add the first one.", 28, UiKit.MUTED, 1000))
+
+
+## The patient tapped their tile: start the session. Without an assessment the
+## Assessments screen comes first (with the therapist); otherwise the patient's menu.
+func choose_patient(id: String) -> void:
+	Session.start(id)
+	if Patients.assessment_state(id) == "needed":
+		get_tree().change_scene_to_file(ASSESSMENTS)
+	else:
+		show_state("menu")
+
+
+# ---------------------------------------------------------------- the patient's menu
+
+func _build_menu() -> void:
+	var id := Session.patient_code()
+	var status := Patients.assessment_state(id)
+	var head := _hbox(20)
+	_page.add_child(head)
+	var dot := _dot(Color(str(Session.patient.get("tile_colour", "3fa7a3"))), 44)
+	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(dot)
+	var words := _vbox(2)
+	words.add_child(UiKit.label("Hello, %s" % id, 52))
+	var line: String = {"needed": "First, a reach check with your therapist. Then the games open.",
+		"due": "A new reach check is due. Ask your therapist when you can."}.get(status, "What would you like to do today?")
+	words.add_child(UiKit.label(line, 26, UiKit.MUTED, 1400))
+	head.add_child(words)
+	var cards := _hbox(40)
+	cards.position = Vector2(0, 150)
+	_page.add_child(cards)
+	var games := _menu_card(HERO, "Play games", "Attention, memory, movement and more", open_games,
+		"Opens after the first reach check" if status == "needed" else "")
+	var assess := _menu_card(ASSESS_PICTURE, "Assessments", "The reach check, with your therapist", open_assessments,
+		{"needed": "First step", "due": "Due"}.get(status, ""), true)
+	cards.add_child(games)
+	cards.add_child(assess)
+	UiKit.appear(games, 0.05)
+	UiKit.appear(assess, 0.12)
+	var done := UiKit.button("Done  ·  back to the patients", end_session, 460, 84, 28)
+	done.position = Vector2(0, 790)
+	_page.add_child(done)
+
+
+## One big glass card of the menu: a picture, a title and a line. `note` is a pill
+## (badge=true) or, for a closed card, the reason it is closed.
+func _menu_card(picture: String, title: String, line: String, on_press: Callable, note := "", badge := false) -> Button:
+	var closed := note != "" and not badge
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(880, 600)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(on_press)
+	b.disabled = closed
+	var col := _vbox(14)
+	col.set_anchors_preset(Control.PRESET_FULL_RECT)
+	col.offset_left = 24
+	col.offset_top = 24
+	col.offset_right = -24
+	col.offset_bottom = -24
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(col)
+	col.add_child(_picture(picture, Vector2(832, 400)))
+	var row := _hbox(16)
+	var t := UiKit.label(title, 44)
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(t)
+	if badge and note != "": row.add_child(_pill(note))
+	col.add_child(row)
+	var l := UiKit.label(note if closed else line, 26, UiKit.MUTED, 820)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(l)
+	if closed: b.modulate = Color(1, 1, 1, 0.55)
+	return b
+
+
+func open_games() -> void:
+	get_tree().change_scene_to_file(CHOOSE_GAME)
+
+
+func open_assessments() -> void:
+	get_tree().change_scene_to_file(ASSESSMENTS)
+
+
+func end_session() -> void:
+	Session.finish()
+	show_state("patients")
+
+
+# ---------------------------------------------------------------- therapist mode
+
+func _build_therapist() -> void:
+	var box := _vbox(22)
+	box.size = _page.size
+	_page.add_child(box)
+	_heading(box, "Therapist", "Tap a patient to change their details.")
+	var actions := _hbox(20)
+	box.add_child(actions)
+	actions.add_child(UiKit.tile(UiKit.PRACTICE, "Practice", "Try games, nothing saved", _practice, Vector2(420, 130)))
+	actions.add_child(UiKit.tile(UiKit.CALIBRATE, "mm grid", "How pixels become mm", _open_grid, Vector2(420, 130)))
+	actions.add_child(UiKit.primary(UiKit.tile(UiKit.PATIENT, "Done", "Back to the patients", show_state.bind("patients"), Vector2(420, 130))))
+	for a in actions.get_children(): UiKit.appear(a, 0.05)
+	_patient_grid(box, start_edit, false, 4, Vector2(420, 130))
+
+
+func _open_grid() -> void:
+	Session.return_scene = scene_file_path
+	get_tree().change_scene_to_file(MM_GRID)
+
+
+func _practice() -> void:
+	Session.start_practice()
+	get_tree().change_scene_to_file(CHOOSE_GAME)
+
+
+## Register, step 1: the therapist types the patient's ID (no automatic numbers).
+func start_new() -> void:
+	_editing = ""
+	_new_id = ""
+	_form_back = state if state in ["patients", "therapist"] else "patients"
+	show_state("new_id")
+
+
+func _build_new_id() -> void:
+	var card := UiKit.card(Vector2(1800, 0), UiKit.GLASS, 32)
+	_page.add_child(card)
+	UiKit.appear(card)
+	var col := _vbox(18)
+	card.add_child(col)
+	var head := _hbox(20)
+	head.add_child(UiKit.icon(UiKit.NEW_PATIENT, 84))
+	var words := _vbox(4)
+	words.add_child(UiKit.label("Register a patient  ·  step 1 of 2", 44))
+	words.add_child(UiKit.label("Enter the patient ID, for example the hospital or study number. Letters, numbers and “-”. No names.", 24, UiKit.MUTED, 1400))
+	head.add_child(words)
+	col.add_child(head)
+	var row := _hbox(20)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_child(row)
+	row.add_child(UiKit.label("Patient ID", 30, UiKit.MUTED))
+	id_field = LineEdit.new()
+	id_field.max_length = Patients.ID_MAX
+	id_field.placeholder_text = "e.g. MRN-20413"
+	id_field.custom_minimum_size = Vector2(620, 92)
+	id_field.add_theme_font_size_override("font_size", 44)
+	id_field.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	id_field.text = _new_id
+	id_field.text_changed.connect(_on_id_changed)
+	id_field.text_submitted.connect(func(_t): confirm_id())
+	row.add_child(id_field)
+	_id_hint = UiKit.label("", 24, UiKit.ACCENT)
+	_id_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_id_hint.custom_minimum_size.y = 34
+	col.add_child(_id_hint)
+	col.add_child(UiKit.keyboard(id_field))
+	var actions := _hbox(20)
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_child(UiKit.primary(UiKit.button("Next: details  ›", confirm_id, 340, 84)))
+	actions.add_child(UiKit.button("Cancel", show_state.bind(_form_back), 220, 84))
+	col.add_child(actions)
+
+
+## Typed letters become capitals; the problem with the ID, if any, shows as you type.
+func _on_id_changed(text: String) -> void:
+	var up := Patients.clean_id(text)
+	if up != text:
+		id_field.text = up
+		id_field.caret_column = up.length()
+	_new_id = up
+	var problem := Patients.id_problem(up) if up != "" else ""
+	_id_hint.text = problem
+	_id_hint.add_theme_color_override("font_color", UiKit.DANGER if problem != "" else UiKit.ACCENT)
+
+
+## Register, step 2: the details form, once the ID can be used.
+func confirm_id() -> void:
+	var problem := Patients.id_problem(id_field.text)
+	if problem != "":
+		_id_hint.text = problem
+		_id_hint.add_theme_color_override("font_color", UiKit.DANGER)
+		return
+	_new_id = Patients.clean_id(id_field.text)
+	show_state("form")
+
+
+func start_edit(id: String) -> void:
+	_editing = id
+	_form_back = "therapist"
+	show_state("form")
+
+
+# ---------------------------------------------------------------- patient details
+
+func _build_form() -> void:
+	var p := Patients.load_patient(_editing) if _editing != "" else {}
+	var box := _vbox(18)
+	box.size = _page.size
+	_page.add_child(box)
+	if _editing == "":
+		_heading(box, "Register a patient  ·  step 2 of 2  ·  %s" % _new_id, "Arm, seat and a few details. No names are stored.")
+	else:
+		_heading(box, "Patient  %s" % _editing, "Changes are saved as a new row; earlier details are kept.")
+	var cards := _hbox(30)
+	box.add_child(cards)
+	var arm_card := UiKit.card(Vector2(885, 560))
+	var about_card := UiKit.card(Vector2(885, 560))
+	cards.add_child(arm_card)
+	cards.add_child(about_card)
+	UiKit.appear(arm_card, 0.05)
+	UiKit.appear(about_card, 0.15)
+	var a := _vbox(12)
+	arm_card.add_child(a)
+	var b := _vbox(12)
+	about_card.add_child(b)
+	var a_head := _hbox(16)
+	a_head.add_child(UiKit.icon(UiKit.REACH, 64))
+	a_head.add_child(UiKit.label("Arm and seat", 30))
+	a.add_child(a_head)
+	var b_head := _hbox(16)
+	b_head.add_child(UiKit.icon(UiKit.PATIENT, 64))
+	b_head.add_child(UiKit.label("About the patient", 30))
+	b.add_child(b_head)
+	_form = {
+		"affected_arm": UiKit.choice(["Left", "Right", "Both"], str(p.get("affected_arm", "")).capitalize(), 140),
+		"seat_distance": UiKit.stepper(float(p.get("seat_distance_cm", 15)), 0, 60, 1, "cm"),
+		"birth_year": UiKit.stepper(float(p.get("birth_year", 1960)), 1920, 2015, 1),
+		"sex": UiKit.choice(["Female", "Male", "Other"], str(p.get("sex", "")).capitalize(), 140),
+		"dominant_hand": UiKit.choice(["Left", "Right"], str(p.get("dominant_hand_before", "right")).capitalize(), 140),
+		"consent": UiKit.choice(["Written consent recorded"], "Written consent recorded" if p.get("consent", "") == "yes" else "", 400),
+	}
+	a.add_child(UiKit.field("Affected arm", _form.affected_arm, 360))
+	a.add_child(UiKit.field("Seat: chest to table edge", _form.seat_distance, 360))
+	b.add_child(UiKit.field("Year of birth", _form.birth_year, 300))
+	b.add_child(UiKit.field("Sex", _form.sex, 300))
+	b.add_child(UiKit.field("Dominant hand (before)", _form.dominant_hand, 300))
+	b.add_child(_form.consent)
+	var actions := _hbox(20)
+	box.add_child(actions)
+	actions.add_child(UiKit.primary(UiKit.button("Save patient" if _editing == "" else "Save changes", save_form, 320, 84)))
+	actions.add_child(UiKit.button("Cancel", show_state.bind(_form_back), 220, 84))
+
+
+func save_form() -> void:
+	var missing := []
+	if UiKit.chosen(_form.affected_arm) == "": missing.append("affected arm")
+	if UiKit.chosen(_form.sex) == "": missing.append("sex")
+	if UiKit.chosen(_form.consent) == "": missing.append("consent")
+	if not missing.is_empty():
+		_say("Please fill in: " + ", ".join(missing))
+		return
+	var p := Patients.load_patient(_editing) if _editing != "" else {}
+	var was_consented: bool = p.get("consent", "") == "yes"
+	p.merge({
+		"affected_arm": UiKit.chosen(_form.affected_arm).to_lower(),
+		"seat_distance_cm": int(UiKit.stepper_value(_form.seat_distance)),
+		"birth_year": int(UiKit.stepper_value(_form.birth_year)),
+		"sex": UiKit.chosen(_form.sex).to_lower(),
+		"dominant_hand_before": UiKit.chosen(_form.dominant_hand).to_lower(),
+		"consent": "yes",
+		"consent_date": p.get("consent_date", Store.today()) if was_consented else Store.today(),
+	}, true)
+	var said := ""
+	if _editing == "":
+		var made := Patients.create_patient(_new_id, p)
+		if made.is_empty():
+			# The ID was taken in the meantime (or is not valid): back to step 1.
+			show_state("new_id")
+			_on_id_changed(_new_id)
+			return
+		said = "%s registered. The patient can now tap their tile." % made.patient_id
+	else:
+		Patients.save_patient(p)
+		said = "%s saved." % _editing
+	show_state(_form_back)
+	_say(said)
+
+
+# ---------------------------------------------------------------- settings
+
+## The gear's icons (docs/SETTINGS_ICON_PROMPTS.md): a 4 x 2 sheet.
+const SETTINGS_ICONS := "res://assets/images/launcher/settings_icons_4x2.png"
+const GEAR_SHEET := "res://assets/images/assessment/reach_tools_3x2.png"
+const ICON_BOARDS := 0
+const ICON_TOUCH_TEST := 1
+const ICON_TOUCH_LAB := 2
+const ICON_GRID := 3
+const ICON_FULLSCREEN := 4
+const ICON_SOUND_ON := 5
+const ICON_SOUND_OFF := 6
+const ICON_CREDITS := 7
+## The icons sit in one glass box under the gear, FAN_COLS to a row, each in a cell of
+## FAN_CELL px (the icon and its label under it).
+const FAN_ICON := 104.0
+const FAN_COLS := 4
+const FAN_CELL := Vector2(170, 168)
+const FAN_PAD := 28.0
+var _fan: Array = []
+var _box: Control
+var _sound_btn: Button
+
+
+## Tap the gear: the box of settings icons opens under it; tap it (or anywhere else) again:
+## it closes.
+func open_settings() -> void:
+	if settings != "":
+		close_settings()
+		return
+	_show_settings("main")
+
+
+func close_settings() -> void:
+	settings = ""
+	_fan.clear()
+	_box = null
+	_sound_btn = null
+	if _settings_layer:
+		_settings_layer.queue_free()
+		_settings_layer = null
+
+
+func _show_settings(page: String) -> void:
+	close_settings()
+	settings = page
+	_settings_layer = Control.new()
+	_settings_layer.size = Vector2(1920, 1080)
+	_settings_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_settings_layer)
+	move_child(_gear, -1)                # the gear stays on top, to fold the icons back
+	var shade := ColorRect.new()
+	shade.color = Color(0.05, 0.08, 0.1, 0.72 if page == "credits" else 0.66)
+	shade.size = _settings_layer.size
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_settings_layer.add_child(shade)
+	if page == "credits":
+		var card := UiKit.card(Vector2(980, 0), UiKit.SURFACE, 36)
+		_settings_layer.add_child(card)
+		var col := _vbox(18)
+		card.add_child(col)
+		col.add_child(UiKit.label("Credits", 44))
+		col.add_child(UiKit.label(CREDITS, 24, UiKit.MUTED, 900))
+		col.add_child(UiKit.label("Practice activities, not a medical treatment. A therapist can help choose games and levels.", 22, UiKit.MUTED, 900))
+		col.add_child(UiKit.button("‹  back", _show_settings.bind("main"), 260, 84))
+		card.reset_size()
+		card.position = (_settings_layer.size - card.size) * 0.5
+		UiKit.appear(card)
+		return
+	var muted := AudioServer.is_bus_mute(0)
+	var items := [
+		[ICON_BOARDS, "Record boards", record_boards],
+		[ICON_TOUCH_TEST, "Touch test", _open_tool.bind(TOUCH_TEST)],
+		[ICON_TOUCH_LAB, "Touch lab", _open_tool.bind(TOUCH_LAB)],
+		[ICON_GRID, "mm grid", _open_grid],
+		[ICON_FULLSCREEN, "Full screen", toggle_fullscreen],
+		[ICON_SOUND_OFF if muted else ICON_SOUND_ON, "Sound off" if muted else "Sound on", toggle_sound],
+		[ICON_CREDITS, "Credits", _show_settings.bind("credits")],
+	]
+	# The box: right-aligned under the gear, growing out of the gear's corner.
+	var rows := ceili(float(items.size()) / FAN_COLS)
+	var box_size := Vector2(FAN_COLS * FAN_CELL.x, rows * FAN_CELL.y) + Vector2(FAN_PAD, FAN_PAD) * 2.0 + Vector2(0, 50)
+	var box := Panel.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(UiKit.SURFACE, 0.96)
+	style.set_corner_radius_all(28)
+	style.border_color = UiKit.GLASS_EDGE
+	style.set_border_width_all(2)
+	style.shadow_color = Color(0, 0, 0, 0.35)
+	style.shadow_size = 18
+	box.add_theme_stylebox_override("panel", style)
+	box.size = box_size
+	box.position = Vector2(_gear.position.x + _gear.size.x - box_size.x, _gear.position.y + _gear.size.y + 14.0)
+	box.pivot_offset = Vector2(box_size.x - _gear.size.x * 0.5, 0)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_settings_layer.add_child(box)
+	_box = box
+	var title := UiKit.label("Settings", 28, UiKit.MUTED)
+	title.position = Vector2(FAN_PAD + 6, FAN_PAD - 8)
+	box.add_child(title)
+	box.scale = Vector2.ONE * 0.9
+	box.modulate.a = 0.0
+	var tween := create_tween().set_parallel()
+	tween.tween_property(box, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(box, "modulate:a", 1.0, 0.15)
+	for i in items.size():
+		var item: Array = items[i]
+		var b := UiKit.round_icon(UiKit.sheet_cell(SETTINGS_ICONS, 4, 2, item[0]), item[1], item[2], FAN_ICON)
+		var cell := Vector2(i % FAN_COLS, i / FAN_COLS)
+		b.position = Vector2(FAN_PAD, FAN_PAD + 50) + cell * FAN_CELL + Vector2((FAN_CELL.x - FAN_ICON) * 0.5, 0)
+		box.add_child(b)
+		_fan.append(b)
+		if item[2] == toggle_sound: _sound_btn = b
+		b.pivot_offset = Vector2(FAN_ICON, FAN_ICON) * 0.5
+		b.scale = Vector2.ONE * 0.6
+		b.modulate.a = 0.0
+		var delay := 0.08 + i * 0.03
+		tween.tween_property(b, "scale", Vector2.ONE, 0.25).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tween.tween_property(b, "modulate:a", 1.0, 0.18).set_delay(delay)
+
+
+## The pegboard set-up: record each board with its object; Done comes back to Home.
+func record_boards() -> void:
+	preload("res://games/pegboard/scripts/peg_setup.gd").back_to = scene_file_path
+	get_tree().change_scene_to_file(PEG_SETUP)
+
+
+func _open_tool(scene: String) -> void:
+	get_tree().change_scene_to_file(scene)
+
+
+func toggle_fullscreen() -> void:
+	var window := get_window()
+	window.mode = Window.MODE_WINDOWED if window.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+
+
+## Sound on or off; the fan stays open and its icon changes.
+func toggle_sound() -> void:
+	var muted := not AudioServer.is_bus_mute(0)
+	AudioServer.set_bus_mute(0, muted)
+	if _sound_btn and is_instance_valid(_sound_btn):
+		(_sound_btn.get_node("Icon") as TextureRect).texture = UiKit.sheet_cell(SETTINGS_ICONS, 4, 2, ICON_SOUND_OFF if muted else ICON_SOUND_ON)
+		(_sound_btn.get_node("Label") as Label).text = "Sound off" if muted else "Sound on"

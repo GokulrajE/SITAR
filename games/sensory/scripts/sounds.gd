@@ -1,8 +1,9 @@
 extends Control
 ## Listen & Discover: a sound plays by itself, then the player taps its picture.
 ## The big speaker replays it at any time. Rounds move on by themselves.
-const Shell = preload("res://scripts/shared/game_shell.gd")
-const TouchButtons = preload("res://scripts/shared/touch_buttons.gd")
+const Profile = preload("res://scripts/core/profile.gd")
+const Shell = preload("res://scripts/common/game_shell.gd")
+const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const ATLAS := preload("res://assets/images/sensory/atlas.png")
 const FONT := preload("res://assets/fonts/Nunito-SemiBold.ttf")
 const ICONS := preload("res://assets/images/cognitive/shared/ui_icons_4x4.png")
@@ -117,7 +118,18 @@ func new_round() -> void:
 		card.set_meta("item", options[index])
 		card.set_meta("look", "idle")
 		card.disabled = false
+	# The patient profile: the pictures stay inside the reach for this level.
+	var centres := []
+	for index in count: centres.append(_cards[index].position + _cards[index].size * 0.5)
+	var fit := Profile.fit_sized(centres, _cards[0].size, level)
+	for index in count:
+		_cards[index].size = fit.item
+		_cards[index].position = fit.centres[index] - fit.item * 0.5
 	shell.set_status("Sound %d of %d" % [round_index + 1, LEVELS[level].rounds])
+	# Recording (Session): the picture of the sound is the target.
+	var right := options.find(answer)
+	Session.target_shown(round_index + 1, _cards[right].position + _cards[right].size * 0.5, 0.0,
+		{"sound": ITEMS[answer].name, "choices": count})
 	_replay_in = 0.6
 	queue_redraw()
 
@@ -134,6 +146,7 @@ func choose(index: int) -> void:
 	var card := _cards[index]
 	if int(card.get_meta("item")) == answer:
 		solved = true
+		Session.target_hit(round_index + 1, card.position + card.size * 0.5, {"sound": ITEMS[answer].name})
 		score += 100 if card.get_meta("look") == "idle" else 0
 		card.set_meta("look", "right")
 		audio.stop()
@@ -141,6 +154,7 @@ func choose(index: int) -> void:
 		_wait = 1.3
 	else:
 		mistakes += 1
+		Session.target_missed(round_index + 1, card.position + card.size * 0.5, {"chosen": ITEMS[int(card.get_meta("item"))].name})
 		card.set_meta("look", "wrong")
 		card.disabled = true
 		shell.toast("Listen again", false)
