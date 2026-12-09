@@ -12,8 +12,7 @@ func run_tests() -> void:
 		game.level = level
 		game.start_session()
 		assert(game.get_node("%Buoys").get_child_count() == 2 + level * 2)
-		assert(game.get_node("%Litter").get_child_count() == 6)
-		assert(game.remaining == game.DURATIONS[level])
+		assert(game.get_node("%Litter").get_child_count() == game.AFLOAT[level])
 		for item in game.get_node("%Litter").get_children():
 			for buoy in game.get_node("%Buoys").get_children():
 				assert(item.position.distance_to(buoy.position) >= 2.5)
@@ -41,10 +40,9 @@ func run_tests() -> void:
 	var fish_before = reef.get_node("Schools/School0Fish0").position
 	var grass_before = reef.get_node("Seagrass/Clump0/Blade0").mesh.material.get_shader_parameter("game_time")
 	var water_before = game.get_node("%Water").mesh.material.get_shader_parameter("game_time")
-	var time_before = game.remaining
 	game.toggle_pause()
 	game._process(5)
-	assert(game.remaining == time_before and item.position == before)
+	assert(item.position == before)
 	assert(reef.get_node("AnimationPlayer").current_animation_position == reef_before)
 	assert(reef.get_node("Schools/School0Fish0").position == fish_before)
 	assert(reef.get_node("Seagrass/Clump0/Blade0").mesh.material.get_shader_parameter("game_time") == grass_before)
@@ -80,7 +78,7 @@ func run_tests() -> void:
 	for level in range(3):
 		game.level = level
 		game.start_session()
-		while game.collected < game.GOALS[level]:
+		while game.collected < game.goal() + 2:
 			var candidate = null
 			for litter in game.get_node("%Litter").get_children():
 				if not litter.get_meta("collected", false):
@@ -90,9 +88,10 @@ func run_tests() -> void:
 			candidate.position = game.get_node("%Boat").position
 			game.check_pickups()
 			game.advance_pickups(0.8)
-		assert(game.score == game.GOALS[level] * 100)
-		assert(game.celebration > 0)
-		game._process(2.6)
+		# Litter keeps floating in until the minute is over.
+		assert(game.score == (game.goal() + 2) * 100 and game.state == "playing")
+		assert(game.get_node("%Litter").get_children().filter(func(l): return not l.get_meta("collected", false)).size() == game.AFLOAT[level])
+		game.shell.time_up.emit()
 		assert(game.state == "finished" and game.completed)
 		assert(game.shell._next.visible == (level < 2))
 		assert(game.best[str(level)] >= game.score)
@@ -101,9 +100,8 @@ func run_tests() -> void:
 			assert(game.level == level + 1 and game.collected == 0)
 	game.start_session()
 	assert(game.score == 0 and not game.get_node("%Boat/Model/Cargo0").visible)
-	game.remaining = 0.01
-	game._process(0.02)
-	assert(game.state == "finished" and not game.completed)
+	game.shell.time_up.emit()
+	assert(game.state == "finished" and not game.completed and not game.shell._stars[0].visible)
 	game.shell.begin()
 	game.shell._notification(Control.NOTIFICATION_APPLICATION_FOCUS_OUT)
 	assert(game.state == "paused")
@@ -112,6 +110,6 @@ func run_tests() -> void:
 	game.queue_free()
 	await process_frame
 	await process_frame
-	print("PASS: ocean levels, safe spawns, mouse steering, exact-once pickup, basket, paused fish/seagrass/water, buoy collision, wins, persistence, replay, timeout and focus pause")
+	print("PASS: ocean levels, safe spawns, mouse steering, exact-once pickup, basket, paused fish/seagrass/water, buoy collision, wins, persistence, replay, one-minute trial and focus pause")
 	await create_timer(0.2).timeout
 	quit()

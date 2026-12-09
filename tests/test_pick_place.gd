@@ -223,6 +223,7 @@ func test_run() -> void:
 	assert(scene.phase == "back", scene.phase)
 	scene._update_prompt()
 	assert(scene._prompt.text == "Now back to the white circle")
+	assert(scene._home_since < 0.0, "board down: the white circle calls the hand back")
 	wait(scene, 0.2)
 	var f2 := hand_down(scene)
 	var home_at: float = scene.clock_ms

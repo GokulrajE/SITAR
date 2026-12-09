@@ -161,6 +161,18 @@ func test_session_files() -> void:
 	# The next session gets the next number.
 	session.start("P001")
 	assert(session.session_id == "sess02")
+	# Only an assessment started in it (no games): the number is not used up.
+	session._start_assessment("reach_map")
+	session.log_event("assessment_start")
+	session.end()
+	assert(Array(Store.list_files("data/P001/rawdata")).any(func(n): return n.begins_with("assess-sess02-")))
+	session.start("P001")
+	assert(session.session_id == "sess02", "a session without games keeps its number: %s" % session.session_id)
+	session.begin_trial("Dosa Master", 0, "Easy")
+	session.end_trial(1)
+	session.end()
+	session.start("P001")
+	assert(session.session_id == "sess03", "after games the number goes on: %s" % session.session_id)
 	session.end()
 	assert(session.game_key("Seed Quest: Level 3!") == "SEED-QUEST-LEVEL-3")
 	print("PASS: session files like PLUTO (sessions.csv per game, raw files in mm, app log, numbering)")

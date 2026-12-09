@@ -6,6 +6,7 @@ extends Control
 ##   game 0  Shape Spots:  a spot shows an object; stand that board on it.
 ##   game 1  Hand & Shape: bubbles drift by; tap hand bubbles with a finger,
 ##                         catch object bubbles with that board.
+## Each level lasts one minute; spots and bubbles keep coming until it is over.
 
 const Library = preload("res://games/pegboard/scripts/peg_library.gd")
 const Tracker = preload("res://games/pegboard/scripts/peg_tracker.gd")
@@ -24,12 +25,11 @@ const BOUNDS := Rect2(150, 240, 1620, 700)
 const SPOT_AREA := BOUNDS
 const REST_AFTER := 1.5                             # seconds still before a board is resting
 const HINT_AFTER := 10.0
-## Shape Spots: spots per session, spots at once, seconds before a spot moves on (0 = waits).
-const SPOTS := [{"total": 8, "at_once": 1, "life": 0.0}, {"total": 10, "at_once": 2, "life": 0.0},
-	{"total": 10, "at_once": 1, "life": 8.0}]
-## Hand & Shape: targets per session, on screen at once, drift speed, seconds on screen.
-const BUBBLES := [{"total": 12, "at_once": 2, "speed": 38.0, "life": 14.0}, {"total": 14, "at_once": 3, "speed": 58.0, "life": 11.0},
-	{"total": 16, "at_once": 4, "speed": 80.0, "life": 8.0}]
+## Shape Spots: spots at once, seconds before a spot moves on (0 = waits).
+const SPOTS := [{"at_once": 1, "life": 0.0}, {"at_once": 2, "life": 0.0}, {"at_once": 1, "life": 8.0}]
+## Hand & Shape: on screen at once, drift speed, seconds on screen.
+const BUBBLES := [{"at_once": 2, "speed": 38.0, "life": 14.0}, {"at_once": 3, "speed": 58.0, "life": 11.0},
+	{"at_once": 4, "speed": 80.0, "life": 8.0}]
 
 @export_range(0, 1) var game := 0
 
@@ -67,7 +67,7 @@ func _ready() -> void:
 	if game == 0:
 		shell.title = "Shape Spots"
 		shell.levels = ["One spot", "Two spots", "Quick spots"]
-		shell.notes = ["One at a time, no clock", "Two at once, any order", "A spot moves on after 8 s"]
+		shell.notes = ["One at a time", "Two at once, any order", "A spot moves on after 8 s"]
 		shell.accent = Art.TEAL
 	else:
 		shell.title = "Hand & Shape"
@@ -80,6 +80,7 @@ func _ready() -> void:
 	shell.start_pressed.connect(start)
 	shell.pause_changed.connect(func(value: bool): paused = value)
 	shell.stop_pressed.connect(func(): playing = false; targets.clear())
+	shell.time_up.connect(_finish)
 	shell.extra_pressed.connect(_open_setup)
 
 
@@ -136,20 +137,18 @@ func step(delta: float) -> void:
 	_check_boards()
 	if game == 0:
 		# Spots come as a whole wave (one, or a pair) once the last wave is done.
-		if spawned < cfg.total and live().is_empty():
+		if live().is_empty():
 			_spawn_in -= delta
 			if _spawn_in <= 0.0:
-				for i in mini(cfg.at_once, cfg.total - spawned):
+				for i in cfg.at_once:
 					_spawn()
 				_spawn_in = 0.8
-	elif spawned < cfg.total and live().size() < cfg.at_once:
+	elif live().size() < cfg.at_once:
 		_spawn_in -= delta
 		if _spawn_in <= 0.0:
 			_spawn()
 			_spawn_in = 1.4 - level * 0.3
 	_update_status()
-	if spawned >= cfg.total and live().is_empty() and targets.is_empty():
-		_finish()
 
 
 func live() -> Array:
@@ -303,21 +302,24 @@ func _catch(t: Dictionary) -> void:
 func _update_status() -> void:
 	if not playing:
 		return
-	var total: int = settings().total
-	var word := "Spots" if game == 0 else "Caught"
-	shell.set_status("%s %d of %d" % [word, caught + missed if game == 0 else caught, total])
+	shell.set_status("%s %d" % ["Spots" if game == 0 else "Caught", caught])
 
 
 func stars() -> int:
+	if caught == 0: return 0
 	if game == 0:
 		var slips := errors + missed * 2
 		return 3 if slips <= 1 else (2 if slips <= 4 else 1)
-	var share := float(caught) / float(settings().total)
-	return 3 if share >= 0.85 else (2 if share >= 0.6 else 1)
+	return Shell.accuracy_stars(caught, missed + errors)
 
 
+## The minute is over.
 func _finish() -> void:
 	playing = false
+	# Recording: what is still on the table when the time is up is missed.
+	for t in live():
+		Session.target_missed(int(t.get("n", 0)), t.pos, {"object": t.kind, "reason": "time up"})
+	targets.clear()
 	var got := stars()
 	var key := "%d_%d" % [game, level]
 	var config := ConfigFile.new()
@@ -327,12 +329,11 @@ func _finish() -> void:
 		best = maxi(int(config.get_value("best", key, 0)), caught)
 		config.set_value("best", key, best)
 		config.save(SAVE)
-	var total: int = settings().total
-	var line := "%d of %d" % [caught, total]
+	var line := "%d %s" % [caught, "spots" if game == 0 else "caught"]
 	line += ("  •  %d wrong board%s" % [errors, "" if errors == 1 else "s"]) if errors > 0 else "  •  no wrong boards"
 	if best > 0:
 		line += "  •  best %d" % best
-	shell.finish(got, "Level %d complete!" % (level + 1), line)
+	shell.finish(got, "Time is up!", line)
 
 
 ## A spot that has waited a long time shows its object's name as a hint.

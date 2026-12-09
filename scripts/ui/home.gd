@@ -7,7 +7,10 @@ extends Control
 ##   new_id     register, step 1: the therapist types the patient ID on the on-screen
 ##              keyboard (hospital or study number; no automatic numbers, no names)
 ##   form       register, step 2 (details), or edit a patient (configdata.csv)
-##   therapist  hold the SITAR logo for HOLD_SECONDS: edit patients, practice, mm grid
+##   therapist  hold the SITAR logo for HOLD_SECONDS: edit patients, practice, mm grid, developer
+##   developer  developer settings (dev_settings.gd): server, agent, laptop ID, touch filter
+## The tiles are the patients registered here and the NeuroDash server's patients for this
+## device (neuro_dash.gd); a tap asks the server first, so one patient trains on one laptop.
 ## The gear at the top right (every state) opens Settings: record the boards, touch
 ## tools, mm grid, full screen, sound and credits.
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
@@ -16,6 +19,7 @@ const Store = preload("res://scripts/core/store.gd")
 const Table = preload("res://scripts/core/table.gd")
 const Art = preload("res://scripts/common/launcher_art.gd")
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
+const DevSettings = preload("res://scripts/core/dev_settings.gd")
 
 const CHOOSE_GAME := "res://scenes/ui/choose_game.tscn"
 const ASSESSMENTS := "res://scenes/ui/assessments.tscn"
@@ -64,6 +68,22 @@ var settings := ""
 static var reopen_settings := false
 var _gear: Button
 var _settings_layer: Control
+## Logging in: waiting for the server's answer.
+var _logging_in := false
+## patients.json as last drawn, and when to look at it again.
+var _list_stamp := 0
+var _list_check_in := 0.0
+## Developer screen: its fields, the one the keyboard types into, and its status line.
+var _dev_fields := {}
+var _dev_target: LineEdit
+var _dev_status: Label
+var _dev_readout: Control
+const LIST_CHECK_SECONDS := 2.0
+const DEV_FIELDS := [["server_ip", "Server address"], ["server_port", "Server port"],
+	["agent_port", "Agent port (this laptop)"], ["device_id", "Device ID"], ["client_id", "Laptop ID (empty = computer name)"],
+	["ghost_gap_ms", "Ghost touch gap (ms)"], ["ghost_near_mm", "Ghost touch distance (mm)"],
+	["copy_window_ms", "Mouse copy window (ms)"], ["confirm_ms", "Touch confirm time (ms)"],
+	["agent_script", "Agent (agent.py)"], ["sender_script", "Sender (sender.py)"], ["patients_file", "Patient list (empty = per device)"]]
 
 
 func _ready() -> void:
@@ -106,6 +126,9 @@ func _ready() -> void:
 	else:
 		if Session.practice: Session.finish()
 		show_state("patients")
+	if NeuroDash.notice != "":
+		_say(NeuroDash.notice)
+		NeuroDash.notice = ""
 	if reopen_settings:
 		reopen_settings = false
 		open_settings.call_deferred()
@@ -149,6 +172,7 @@ func _watch_hold(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_watch_list(delta)
 	if _hold_index == -2 or state != "patients":
 		_logo.scale = Vector2.ONE
 		return
@@ -168,7 +192,8 @@ func show_state(next: String) -> void:
 	_logo.visible = root
 	_title.position.x = 128 if root else 220
 	_title.text = {"menu": "SITAR   ·   " + Session.patient_code(), "form": "SITAR   ·   patient details",
-		"new_id": "SITAR   ·   register a patient", "therapist": "SITAR   ·   therapist"}.get(next, "SITAR")
+		"new_id": "SITAR   ·   register a patient", "therapist": "SITAR   ·   therapist",
+		"developer": "SITAR   ·   developer"}.get(next, "SITAR")
 	call("_build_" + next)
 
 
@@ -178,6 +203,7 @@ func go_back() -> void:
 		"menu": end_session()
 		"new_id": show_state(_form_back)
 		"form": show_state("new_id" if _editing == "" else _form_back)
+		"developer": show_state("therapist")
 		_: show_state("patients")
 
 
@@ -257,6 +283,33 @@ func _pill(text: String) -> Control:
 	return pill
 
 
+## The patients on the tiles: those registered here and the server's active patients for this
+## device, without the ones the server has discharged. `with_server` false: only those here.
+func tile_entries(with_server := true) -> Array:
+	var server: Dictionary = NeuroDash.server_list() if with_server else {}
+	var active: Dictionary = server.get("active", {})
+	var gone: Array = server.get("discharged", []).map(func(g): return str(g).to_upper())
+	var out := []
+	var seen := {}
+	var spelled := {}   # "WHYNOT" -> "WhyNot": the server's spelling of a patient registered here
+	for id in active: spelled[str(id).to_upper()] = str(id)
+	for entry in Patients.patients():
+		var id := str(entry.patient_id).to_upper()
+		seen[id] = true
+		if id in gone: continue
+		if spelled.has(id) and spelled[id] != str(entry.patient_id):
+			entry = entry.duplicate()
+			entry["local_id"] = entry.patient_id
+			entry.patient_id = spelled[id]
+		out.append(entry)
+	for id in active:
+		if seen.has(str(id).to_upper()) or Patients.server_id_problem(id) != "": continue
+		out.append({"patient_id": id, "affected_arm": str(active[id]).to_lower(),
+			"tile_colour": Patients.COLOURS[absi(hash(id)) % Patients.COLOURS.size()], "from_server": true})
+	out.sort_custom(func(a, b): return str(a.patient_id) < str(b.patient_id))
+	return out
+
+
 ## A grid of patient tiles; `on_tap` gets the patient ID.
 func _patient_grid(parent: Control, on_tap: Callable, with_status: bool, columns := 3, tile_size := Vector2(330, 130)) -> int:
 	var grid := GridContainer.new()
@@ -265,7 +318,7 @@ func _patient_grid(parent: Control, on_tap: Callable, with_status: bool, columns
 	grid.add_theme_constant_override("v_separation", 20)
 	parent.add_child(grid)
 	var i := 0
-	for entry in Patients.patients():
+	for entry in tile_entries(with_status):
 		var id := str(entry.patient_id)
 		var line := "%s arm" % str(entry.affected_arm).capitalize()
 		if with_status:
@@ -310,6 +363,7 @@ func _build_patients() -> void:
 	scroll.custom_minimum_size = Vector2(1064, 700)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	p.add_child(scroll)
+	_list_stamp = NeuroDash.list_stamp()
 	if _patient_grid(scroll, choose_patient, true) == 0:
 		scroll.queue_free()
 		p.add_child(UiKit.label("No patients yet. Tap “Register a patient” to add the first one.", 28, UiKit.MUTED, 1000))
@@ -317,7 +371,26 @@ func _build_patients() -> void:
 
 ## The patient tapped their tile: start the session. Without an assessment the
 ## Assessments screen comes first (with the therapist); otherwise the patient's menu.
+## The NeuroDash server is asked first: a patient training on another laptop is not started.
 func choose_patient(id: String) -> void:
+	if _logging_in: return
+	_logging_in = true
+	_say("One moment …")
+	var reply: Dictionary = await NeuroDash.login(id)
+	_logging_in = false
+	if not is_inside_tree() or state != "patients": return
+	if not reply.ok:
+		_say(str(reply.get("message", "%s is training on another laptop." % id)))
+		return
+	# Registered here with other capitals than on the server: take the server's spelling.
+	for entry in tile_entries():
+		if str(entry.patient_id) == id and entry.has("local_id"): Patients.respell(str(entry.local_id), id)
+	# A patient from the server list logs in here for the first time: their folder.
+	if Patients.load_patient(id).is_empty():
+		var arm := ""
+		for entry in tile_entries():
+			if str(entry.patient_id) == id: arm = str(entry.affected_arm)
+		Patients.create_patient(id, {"affected_arm": arm}, true)
 	Session.start(id)
 	if Patients.assessment_state(id) == "needed":
 		get_tree().change_scene_to_file(ASSESSMENTS)
@@ -412,9 +485,112 @@ func _build_therapist() -> void:
 	box.add_child(actions)
 	actions.add_child(UiKit.tile(UiKit.PRACTICE, "Practice", "Try games, nothing saved", _practice, Vector2(420, 130)))
 	actions.add_child(UiKit.tile(UiKit.CALIBRATE, "mm grid", "How pixels become mm", _open_grid, Vector2(420, 130)))
+	actions.add_child(UiKit.tile(UiKit.CALIBRATE, "Developer", "Server, laptop, touch filter", show_state.bind("developer"), Vector2(420, 130)))
 	actions.add_child(UiKit.primary(UiKit.tile(UiKit.PATIENT, "Done", "Back to the patients", show_state.bind("patients"), Vector2(420, 130))))
 	for a in actions.get_children(): UiKit.appear(a, 0.05)
 	_patient_grid(box, start_edit, false, 4, Vector2(420, 130))
+
+
+## patients.json changed (the server's list): draw the tiles again.
+func _watch_list(delta: float) -> void:
+	if state != "patients" or _logging_in: return
+	_list_check_in -= delta
+	if _list_check_in > 0.0: return
+	_list_check_in = LIST_CHECK_SECONDS
+	if NeuroDash.list_stamp() != _list_stamp:
+		var said := _message.text
+		show_state("patients")
+		_message.text = said
+
+
+# ---------------------------------------------------------------- developer settings
+
+func _build_developer() -> void:
+	_dev_fields.clear()
+	var values := DevSettings.all()
+	var row := _hbox(30)
+	_page.add_child(row)
+	var left := UiKit.card(Vector2(860, 890), UiKit.GLASS, 26)
+	var right := UiKit.card(Vector2(910, 890), UiKit.GLASS, 26)
+	row.add_child(left)
+	row.add_child(right)
+	UiKit.appear(left)
+	UiKit.appear(right, 0.08)
+	var l := _vbox(6)
+	left.add_child(l)
+	l.add_child(UiKit.label("Developer settings", 36))
+	l.add_child(UiKit.label("Saved on this laptop. Network changes restart the agent.", 22, UiKit.MUTED, 800))
+	for item in DEV_FIELDS:
+		var key: String = item[0]
+		var field := LineEdit.new()
+		field.name = key
+		field.text = str(values[key]) if key not in DevSettings.FLOATS else str(snappedf(float(values[key]), 0.1))
+		if key == "patients_file": field.placeholder_text = "empty = " + DevSettings.patients_file()
+		field.custom_minimum_size = Vector2(390, 52)
+		field.add_theme_font_size_override("font_size", 24 if key in DevSettings.PATHS else 28)
+		field.focus_entered.connect(func(): _dev_target = field)
+		_dev_fields[key] = field
+		l.add_child(UiKit.field(item[1], field, 410))
+	_dev_readout = UiKit.choice(["Show", "Hide"], "Show" if values.debug_readout else "Hide", 160, 24)
+	l.add_child(UiKit.field("Status line at the bottom", _dev_readout, 410))
+	_dev_target = _dev_fields.server_ip
+	var r := _vbox(16)
+	right.add_child(r)
+	r.add_child(UiKit.label("Keyboard  ·  tap a field first", 26, UiKit.MUTED))
+	r.add_child(UiKit.keyboard(func(): return _dev_target, 66.0, ".:/_"))
+	var actions := _hbox(16)
+	actions.add_child(UiKit.primary(UiKit.button("Save", save_developer, 200, 80)))
+	actions.add_child(UiKit.button("Restart agent", restart_agent, 250, 80, 26))
+	actions.add_child(UiKit.button("Refresh patients", refresh_patients, 280, 80, 26))
+	r.add_child(actions)
+	_dev_status = UiKit.label(NeuroDash.readout_text(), 22, UiKit.MUTED, 850)
+	r.add_child(_dev_status)
+	r.add_child(UiKit.label("Agent log: %s" % ProjectSettings.globalize_path(Store.path("neurodash/agent.log")), 18, UiKit.MUTED, 850))
+
+
+func save_developer() -> void:
+	var values := {}
+	for key in _dev_fields:
+		var text: String = _dev_fields[key].text
+		var problem := DevSettings.problem(key, text)
+		if problem != "":
+			_say("%s: %s" % [key.replace("_", " ").capitalize(), problem])
+			_dev_fields[key].grab_focus()
+			return
+		values[key] = text
+	values["debug_readout"] = UiKit.chosen(_dev_readout) == "Show"
+	var changed := DevSettings.save(values)
+	NeuroDash.status_changed.emit()
+	if changed.any(func(k): return k in DevSettings.AGENT_KEYS):
+		await restart_agent()
+	else:
+		_say("Saved.")
+		_update_dev_status()
+
+
+func restart_agent() -> void:
+	_say("Starting the agent again …")
+	var ok: bool = await NeuroDash.restart_agent()
+	if not is_inside_tree(): return
+	_say("Saved. The agent is running." if ok else "Saved, but the agent did not start. See the agent log.")
+	_update_dev_status()
+
+
+func refresh_patients() -> void:
+	_say("Asking the server for the patient list …")
+	if not await NeuroDash.ensure_agent():
+		if is_inside_tree(): _say("The agent did not start. See the agent log.")
+		return
+	await NeuroDash.refresh()
+	if not is_inside_tree(): return
+	var server: Dictionary = NeuroDash.server_list()
+	_say("%d patients for %s on the server list." % [server.get("active", {}).size(), DevSettings.value("device_id")])
+	_update_dev_status()
+
+
+func _update_dev_status() -> void:
+	if state == "developer" and _dev_status and is_instance_valid(_dev_status):
+		_dev_status.text = NeuroDash.readout_text()
 
 
 func _open_grid() -> void:

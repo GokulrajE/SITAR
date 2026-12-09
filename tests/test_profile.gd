@@ -58,6 +58,29 @@ func add_row(id: String, kind: String, fields: Dictionary, saved := "2026-12-01T
 	Patients.add_assessment(id, kind, row.keys(), row)
 
 
+## Where a game puts its targets (centres, screen px) and how big they are, at a level.
+func layout_of(path: String, level: int) -> Dictionary:
+	var scene := await open(path)
+	var shell := find_shell(scene)
+	shell.choose_level(level)
+	shell.begin()
+	await frames(3)
+	var out := {"centres": [], "size": 0.0}
+	if "_buttons" in scene:
+		for b in scene._buttons.filter(func(x): return x.visible):
+			out.centres.append((b.position + b.size * 0.5).round())
+			out.size = minf(b.size.x, b.size.y)
+	elif "_cards" in scene:
+		for c in scene._cards.filter(func(x): return x.visible):
+			out.centres.append((c.position + c.size * 0.5).round())
+			out.size = minf(c.size.x, c.size.y)
+	else:
+		for t in scene.buttons:
+			out.centres.append((scene.board.global_position + t.position).round())
+			out.size = t.side
+	return out
+
+
 func near(a: float, b: float, by := 0.5) -> bool:
 	return absf(a - b) <= by
 
@@ -78,9 +101,6 @@ func run() -> void:
 	Patients.create_patient("R001", {"affected_arm": "right", "consent": "yes"})
 	session.start("R001")
 	check(Profile.current().sources.is_empty() and not Profile.has_reach(), "no assessment: no profile")
-	var row := [Vector2(300, 200), Vector2(700, 200), Vector2(1100, 200)]
-	check(Profile.fit_layout(row, Vector2(200, 200), 0) == row, "no assessment: layout unchanged")
-
 	# The reach check.
 	add_reach("R001")
 	check(Profile.has_reach(), "reach check read")
@@ -96,86 +116,71 @@ func run() -> void:
 	var fitted_one := Profile.fit_one(far, 0, 50)
 	check(Profile.reachable(fitted_one, 0) or near(fitted_one.distance_to(home) * mm, Profile.reach_toward(rad_to_deg(atan2(-(fitted_one - home).y, (fitted_one - home).x))) * 0.6, 2.0), "one target pulled into reach")
 
-	# A group: all inside reach, no two overlapping, layout kept (same order left to right).
-	for level in 3:
-		var group := [Vector2(300, 150), Vector2(700, 150), Vector2(1100, 150), Vector2(1500, 150)]
-		var item := Vector2(150, 150)
-		var out := Profile.fit_layout(group, item, level)
-		var all_in := out.all(func(c): return Profile.reachable(c, level))
-		var apart := true
-		for a in out.size():
-			for b in range(a + 1, out.size()):
-				var d: Vector2 = (out[a] - out[b]).abs()
-				if d.x < item.x and d.y < item.y: apart = false
-		var order_kept := true
-		for i in out.size() - 1:
-			if out[i].x >= out[i + 1].x: order_kept = false
-		check(apart and order_kept, "level %d: group kept apart and in order" % level)
-		check(all_in or level == 0, "level %d: group inside reach" % level)
-	# Already reachable: untouched.
-	var close := [home + Vector2(-100, -150), home + Vector2(100, -150)]
-	check(Profile.fit_layout(close, Vector2(80, 80), 0) == close, "reachable group unchanged")
-
 	# Target accuracy and timed reach.
 	add_row("R001", "target_accuracy", {"game_size_mm": "40"})
 	check(near(Profile.min_target_px() * mm, 40.0, 0.01), "smallest target from target accuracy")
 	add_row("R001", "timed_reach", {"hit_median_ms": "1500"})
 	check(near(Profile.slow(), 1.5, 0.001), "timed reach 1.5 s: windows 1.5 times longer")
 	check(Profile.slow_factor(400) == 1.0 and Profile.slow_factor(9000) == 2.0 and Profile.slow_factor(0) == 1.0, "slow factor between 1 and 2")
-	var params := Profile.params(1)
-	check(params.get("reach_share") == 0.75 and params.get("min_target_mm") == 40.0 and params.get("slow") == 1.5, "params for the data files %s" % params)
-	check(params.get("from", {}).size() == 3 and Profile.touch_mode() == "finger", "params name the assessments")
-	# Real games, recorded: targets inside the reach of the level.
-	var sums := await open("res://games/numbers/scenes/quick_sums.tscn")
-	var shell := find_shell(sums)
-	shell.choose_level(0)
-	shell.begin()
-	await frames(2)
-	# Each group: inside the reach, or already as small as allowed (the closest it can get).
+	# Each game records only what it uses.
+	var p_sums := Profile.params(1, "QUICK-SUMS")
+	check(p_sums.get("min_target_mm") == 40.0 and not p_sums.has("reach_share") and not p_sums.has("slow"), "number game: target size only %s" % p_sums)
+	var p_ocean := Profile.params(1, "OCEAN-RESCUE")
+	check(p_ocean.get("reach_share") == 0.75 and p_ocean.get("slow") == 1.5 and not p_ocean.has("min_target_mm"), "movement game: reach and slowing %s" % p_ocean)
+	var p_dosa := Profile.params(1, "DOSA-MASTER")
+	check(p_dosa.has("slow") and not p_dosa.has("reach_share") and not p_dosa.has("min_target_mm"), "Dosa: slowing only %s" % p_dosa)
+	check(Profile.params(1, "SHAPE-SPOTS").has("reach_share"), "Shape Spots: reach")
+	check(Profile.params(1, "LISTEN-DISCOVER").is_empty() and Profile.params(1).is_empty(), "perception game: nothing")
+	check(p_ocean.get("from", {}).size() == 3 and Profile.touch_mode() == "finger", "params name the assessments")
+
+	# Memory, attention, perception and number games: the layout is the game's, whatever
+	# the reach (this patient's is small); only too-small targets grow.
 	var smallest := Profile.min_target_px()
-	var answers: Array = sums._buttons.filter(func(x): return x.visible)
-	var centres: Array = answers.map(func(x): return x.position + x.size * 0.5)
-	var floor_y := maxf(smallest, 170.0 * Profile.SMALLEST_SHARE)
-	check(Profile.out_of_reach(centres, 0) == 0 or answers[0].size.y <= floor_y / 0.9, "Quick Sums: answers inside reach %s size %s" % [centres, answers[0].size])
-	check(answers.all(func(x): return x.size.y >= smallest - 0.5 and x.size.x >= smallest - 0.5), "Quick Sums: answers at least 40 mm")
-	check(answers.all(func(x): return x.get_combined_minimum_size().y <= x.size.y + 0.5), "Quick Sums: the number fits its button")
-
-	var meadow := await open("res://games/cognitive/scenes/memory_meadow.tscn")
-	shell = find_shell(meadow)
-	shell.choose_level(0)
-	shell.begin()
-	await frames(3)
-	var cards: Array = meadow.buttons.map(func(t): return meadow.board.global_position + t.position)
-	var side: float = meadow.buttons[0].side
-	check(Profile.out_of_reach(cards, meadow.difficulty) == 0 or side <= 333.2 * Profile.SMALLEST_SHARE / 0.9, "Memory Meadow: cards inside reach %s side %s" % [cards, side])
-	check(side >= smallest - 0.5, "Memory Meadow: cards at least 40 mm")
-	# A bigger reach: the same game fits wholly, at full size.
-	var reach_row := {"kind": "reach_map", "saved": "2026-12-01T12:00:00", "touch_mode": "finger", "home_x_mm": "460", "home_y_mm": "480"}
-	for deg in Profile.DIRECTIONS: reach_row["arm_only_%d" % int(deg)] = "520"
-	Patients.add_assessment("R001", "reach_map", reach_row.keys(), reach_row)
-	meadow = await open("res://games/cognitive/scenes/memory_meadow.tscn")
-	shell = find_shell(meadow)
-	shell.choose_level(2)
-	shell.begin()
-	await frames(3)
-	cards = meadow.buttons.map(func(t): return meadow.board.global_position + t.position)
-	check(Profile.out_of_reach(cards, meadow.difficulty) == 0, "Memory Meadow Hard, long reach: all cards inside reach %s" % [cards])
-
+	for game in [["res://games/numbers/scenes/quick_sums.tscn", 0], ["res://games/cognitive/scenes/memory_meadow.tscn", 0],
+			["res://games/cognitive/scenes/focus_finder.tscn", 2], ["res://games/sensory/scenes/sounds.tscn", 0]]:
+		Profile.enabled = false
+		var plain := await layout_of(game[0], game[1])
+		Profile.enabled = true
+		var fitted := await layout_of(game[0], game[1])
+		check(plain.centres == fitted.centres, "%s: layout unchanged by the reach %s / %s" % [game[0].get_file(), plain.centres, fitted.centres])
+		check(fitted.size >= minf(smallest, plain.size + 999.0) - 0.5 and fitted.size >= plain.size - 0.5, "%s: targets no smaller (%s, was %s)" % [game[0].get_file(), fitted.size, plain.size])
 	var patterns := await open("res://games/sensory/scenes/patterns.tscn")
-	shell = find_shell(patterns)
+	var shell := find_shell(patterns)
 	shell.choose_level(0)
 	shell.begin()
 	await frames(2)
-	check(patterns.targets.all(func(p): return Profile.reachable(p, 0)), "Connect: dots inside reach")
+	check(patterns.targets == patterns._place(patterns.pattern.grid, patterns.FULL), "Connect: dots where the pattern puts them")
 
+	# Movement and pegboard games: targets inside the reach (a longer reach, so they fit).
+	var reach_row := {"kind": "reach_map", "saved": "2026-12-01T12:00:00", "touch_mode": "finger", "home_x_mm": "460", "home_y_mm": "480"}
+	for deg in Profile.DIRECTIONS: reach_row["arm_only_%d" % int(deg)] = "450"
+	Patients.add_assessment("R001", "reach_map", reach_row.keys(), reach_row)
 	var ocean := await open("res://games/ocean_rescue/scenes/ocean_rescue.tscn")
-	check(near(ocean.duration(), 90.0 * 1.5, 0.01), "Ocean Rescue: time limit 1.5 times longer")
+	check(ocean.goal() == roundi(ocean.GOALS[0] / 1.5), "Ocean Rescue: a smaller catch for three stars when 1.5 times slower")
+	var spots := []
+	for i in 12: spots.append(ocean._on_screen(ocean.free_position(2.5, true)))
+	check(spots.all(func(p): return Profile.reachable(p, 0)), "Ocean Rescue: litter inside reach %s" % [spots])
+	shell = find_shell(ocean)
+	shell.choose_level(0)
+	shell.begin()
+	await frames(2)
+	var quest := await open("res://games/adventure/scenes/adventure.tscn")
+	spots.clear()
+	for i in 12: spots.append(quest._on_screen(quest.safe_position(1.8, [], true)))
+	check(spots.all(func(p): return Profile.reachable(p, 0)), "Seed Quest: seeds inside reach %s" % [spots])
+	var shape := await open("res://games/pegboard/scenes/shape_spots.tscn")
+	spots.clear()
+	for i in 12: spots.append(shape._free_spot())
+	check(spots.all(func(p): return Profile.reachable(p, 0)), "Shape Spots: spots inside reach %s" % [spots])
 
 	change_scene_to_file("res://scenes/ui/choose_game.tscn")
 	await frames(3)
 	var rows := Store.read_csv("data/R001/sessions/sessions.csv")
-	var first: Dictionary = rows[0] if not rows.is_empty() else {}
-	check(str(first.get("GameParameter", "")).contains("reach_share") and first.get("TouchMode", "") == "finger", "sessions.csv records the profile")
+	var by_game := {}
+	for r in rows: by_game[r.GameName] = str(r.get("GameParameter", ""))
+	check(by_game.get("QUICK-SUMS", "").contains("min_target_mm") and not by_game.get("QUICK-SUMS", "").contains("reach_share"), "sessions.csv: Quick Sums records the target size %s" % by_game.get("QUICK-SUMS", ""))
+	check(by_game.get("OCEAN-RESCUE", "").contains("reach_share"), "sessions.csv: Ocean Rescue records the reach share")
+	check(rows[-1].get("TouchMode", "") == "finger", "sessions.csv: touch mode")
 
 	# A newer reach check in whole-hand mode.
 	var hand_row := {"kind": "reach_map", "saved": "2026-12-02T10:00:00", "touch_mode": "hand", "home_x_mm": "460", "home_y_mm": "450", "arm_only_90": "300"}
@@ -188,5 +193,5 @@ func run() -> void:
 
 	session.end()
 	Store.wipe()
-	print("FAIL: profile" if failed else "PASS: profile (reach, target size, hand mode, timed reach) and games fitted to it")
+	print("FAIL: profile" if failed else "PASS: profile (reach, target size, hand mode, timed reach) and which games use them")
 	quit(1 if failed else 0)

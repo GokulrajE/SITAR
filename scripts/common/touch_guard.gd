@@ -34,6 +34,11 @@ const BUSY_CONTACTS := 8
 ## Table width used to turn pixels into millimetres.
 const TABLE_WIDTH_MM := 920.0
 
+## In use: the constants above, or the developer settings (dev_settings.gd apply()).
+var confirm_ms := CONFIRM_MS
+var ghost_gap_ms := GHOST_GAP_MS
+var ghost_near_mm := GHOST_NEAR_MM
+
 # --- internal state ---
 
 # Raw touches straight from Godot: index -> {pos, began (ms)}
@@ -87,10 +92,10 @@ func _process(_delta: float) -> void:
 # --- the filter, callable with any clock so tests can replay recordings ---
 
 func press(idx: int, pos: Vector2, now: int) -> void:
-	var near_px := GHOST_NEAR_MM / mm_per_px()
+	var near_px := ghost_near_mm / mm_per_px()
 	var ghost := false
 	for other in _raw.values():
-		if now - int(other.began) <= GHOST_GAP_MS and pos.distance_to(other.pos) < near_px:
+		if now - int(other.began) <= ghost_gap_ms and pos.distance_to(other.pos) < near_px:
 			ghost = true
 			break
 	_raw[idx] = {pos = pos, began = now}
@@ -109,7 +114,7 @@ func move(idx: int, pos: Vector2) -> void:
 func confirm(now: int) -> void:
 	for idx in _raw.keys():
 		if idx in _raw_to_logical: continue
-		if now - int(_raw[idx].began) < CONFIRM_MS: continue
+		if now - int(_raw[idx].began) < confirm_ms: continue
 		var lid := _next_id
 		_next_id += 1
 		_raw_to_logical[idx] = lid

@@ -2,7 +2,7 @@ extends Control
 ## Calculation practice. Two games share this script, each with its own place:
 ##   0 Quick Sums    - a chalkboard sum, pick the answer
 ##   1 Market Basket - prices on a market counter: the total, or the change
-## Ten questions per session; the next one follows by itself.
+## One minute per level; the next question follows by itself until the time is up.
 const Shell = preload("res://scripts/common/game_shell.gd")
 const Profile = preload("res://scripts/core/profile.gd")
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
@@ -10,7 +10,6 @@ const FRUITS := preload("res://assets/images/cognitive/objects/fruits_4x4.png")
 const FONT := preload("res://assets/fonts/Nunito-SemiBold.ttf")
 const FRUIT_NAMES := ["mango", "banana", "apple", "orange", "watermelon", "pineapple", "grapes", "pomegranate",
 	"coconut", "papaya", "tomato", "carrot", "brinjal", "corn", "chilli", "pumpkin"]
-const QUESTIONS := 10
 const SAVE := "user://numbers_progress.cfg"
 
 @export_enum("Quick Sums", "Market Basket") var game := 0
@@ -21,6 +20,7 @@ var playing := false
 var paused := false
 var question := 0
 var mistakes := 0
+var right := 0
 var score := 0
 var answer := 0
 var prompt := ""
@@ -59,6 +59,7 @@ func _ready() -> void:
 	shell.start_pressed.connect(start)
 	shell.pause_changed.connect(func(value: bool): paused = value)
 	shell.stop_pressed.connect(func(): playing = false; _show_buttons(false))
+	shell.time_up.connect(_finish)
 	_show_buttons(false)
 
 
@@ -66,6 +67,7 @@ func start(chosen: int) -> void:
 	level = chosen
 	question = 0
 	mistakes = 0
+	right = 0
 	score = 0
 	paused = false
 	playing = true
@@ -94,7 +96,7 @@ func next_question() -> void:
 		button.disabled = false
 		_style(button, "idle")
 	_fit_to_patient(count)
-	shell.set_status("Question %d of %d" % [question + 1, QUESTIONS])
+	shell.set_status("Correct %d" % right)
 	# Recording (Session): the right answer's button is the target.
 	for button in _buttons:
 		if button.visible and int(button.get_meta("value")) == answer:
@@ -103,24 +105,16 @@ func next_question() -> void:
 	queue_redraw()
 
 
-## The patient profile: the answers stay inside the patient's reach for this level, and
-## are no smaller than the targets they hit reliably. No assessment: no change.
+## The patient profile: answers no smaller than the targets the patient hits reliably
+## (target accuracy), grown about their own centre. Where they stand is the game's: a number
+## task is not crowded by the patient's reach. No assessment: no change.
 func _fit_to_patient(count: int) -> void:
 	var smallest := Profile.min_target_px()
-	var centres := []
 	for index in count:
 		var button := _buttons[index]
 		var grow := Vector2(maxf(button.size.x, smallest), maxf(button.size.y, smallest)) - button.size
 		button.position -= grow * 0.5
 		button.size += grow
-		centres.append(button.position + button.size * 0.5)
-	if count == 0: return
-	var fit := Profile.fit_sized(centres, _buttons[0].size, level)
-	for index in count:
-		# Smaller buttons: smaller numbers, so the text never pushes the button back out.
-		_buttons[index].add_theme_font_size_override("font_size", int(84.0 * minf(1.0, fit.item.y / 170.0)))
-		_buttons[index].size = fit.item
-		_buttons[index].position = fit.centres[index] - fit.item * 0.5
 
 
 func choose(index: int) -> void:
@@ -130,6 +124,8 @@ func choose(index: int) -> void:
 	if int(button.get_meta("value")) == answer:
 		Session.target_hit(question + 1, at, {"answer": answer})
 		solved = true
+		right += 1
+		shell.set_status("Correct %d" % right)
 		score += 100 if not _wrong_flash else 50
 		_style(button, "right")
 		for other in _buttons: other.disabled = other != button
@@ -161,22 +157,21 @@ func _process(delta: float) -> void:
 		_wait -= delta
 		if _wait <= 0.0:
 			question += 1
-			if question >= QUESTIONS: _finish()
-			else: next_question()
+			next_question()
 	queue_redraw()
 
 
 func _finish() -> void:
 	playing = false
 	_show_buttons(false)
-	var stars := 3 if mistakes <= 1 else (2 if mistakes <= 4 else 1)
+	var stars := Shell.accuracy_stars(right, mistakes)
 	var config := ConfigFile.new()
 	config.load(SAVE)
 	var key := "%d_%d" % [game, level]
 	var best := maxi(score, int(config.get_value("best", key, 0)))
 	config.set_value("best", key, best)
 	config.save(SAVE)
-	shell.finish(stars, "Level %d complete!" % (level + 1), "%d points  •  %d to try again  •  best %d" % [score, mistakes, best])
+	shell.finish(stars, "Time is up!", "%d right  •  %d points  •  best %d" % [right, score, best])
 
 
 # ------------------------------------------------------------------ questions

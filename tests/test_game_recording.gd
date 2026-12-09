@@ -111,12 +111,18 @@ func run() -> void:
 			check("PAUSE" in events and "RESUME" in events, g[1] + ": pause in the raw file")
 			check(float(row.get("ActiveSeconds", "0")) > 1.0, g[1] + ": active time")
 
-	# A right and a wrong answer, and finishing: Quick Sums.
-	var sums := await open("res://games/numbers/scenes/quick_sums.tscn")
+	# A right and a wrong answer, and finishing: Quick Sums. Started in the frame the scene
+	# opens: the trial still belongs to it (not ended as "left" a frame later).
+	change_scene_to_file("res://games/numbers/scenes/quick_sums.tscn")
+	await process_frame
+	await process_frame
+	var sums: Node = current_scene
 	var shell := find_shell(sums)
+	shell.auto_fullscreen = false
 	shell.choose_level(0)
 	shell.begin()
 	await frames(2)
+	check(session.trial_open(), "Quick Sums: a trial started as the scene opens stays open")
 	var right := -1
 	var wrong := -1
 	for i in sums._buttons.size():
@@ -125,10 +131,15 @@ func run() -> void:
 		else: wrong = i
 	sums.choose(wrong)
 	sums.choose(right)
-	shell.finish(2, "Done", "")
+	# The trial is exactly one minute: the shell's clock ends it.
+	shell.advance(shell.TRIAL_SECONDS - 1.0)
+	check(session.trial_open(), "Quick Sums: still playing before the minute is over")
+	shell.advance(1.1)
+	check(not session.trial_open() and shell.state == "results", "Quick Sums: the minute ends the trial")
 	var row := last_row()
 	check(row.CurrentHits == "1" and row.CurrentMisses == "1" and row.SuccessRate == "50.0", "Quick Sums: a hit and a miss %s/%s" % [row.CurrentHits, row.CurrentMisses])
-	check(row.EndedBy == "finished" and row.CurrentStar == "2", "Quick Sums: finished with 2 stars")
+	check(row.EndedBy == "time up" and row.CurrentStar == "1", "Quick Sums: ended by the clock, 1 star (got %s, %s)" % [row.EndedBy, row.CurrentStar])
+	check("trial_seconds" in str(row.GameParameter), "Quick Sums: the trial length is in GameParameter")
 	var hit: Dictionary = raw_of(row).filter(func(x): return x.Event == "HIT")[0]
 	check(hit.GameTargetX != "" and hit.TargetNumber == "1", "Quick Sums: where the answer was, in mm")
 

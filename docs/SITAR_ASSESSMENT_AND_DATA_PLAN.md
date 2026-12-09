@@ -375,20 +375,24 @@ Not yet: the other eight assessment tasks, the progress screen, and moving the e
 never read assessment files; they ask the profile. Practice mode, or a patient with no
 assessment yet: no change at all.
 
-| From | Games get |
-| --- | --- |
-| Reach check (arm-only reach per direction, home spot) | Targets inside a share of the reach: Easy 60 %, Medium 75 %, Hard 90 %. A group of targets (answers, cards) is first moved over the home spot, then toward it, then drawn together without overlapping; if it still does not fit, its targets get smaller (never below the target-accuracy size or half the design size) |
-| Target accuracy (game size) | No tap target smaller than that size |
-| Touch mode "hand" | No tap target smaller than 90 mm |
-| Timed reach (median time to touch) | Slower windows: time ÷ 1 s, between ×1 and ×2. Dosa cooking and serving windows, Ocean Rescue time limit, Seed Quest drone speed and dash warning |
+Later, the pegboard games could use the pick and place results instead of the finger reach
+(carrying a board is harder than reaching).
 
-Per game: Quick Sums and Market Basket (answers), Memory Meadow, Melody Steps and Focus Finder
-(cards), Listen & Discover (pictures), Connect & Draw "Connect" (dots), Shape Spots (spots),
-Ocean Rescue (litter), Seed Quest (seeds). Not moved: Dosa pans (fixed art), the Copy and
-From-memory canvas. What the profile set is written to `GameParameter` and `TouchMode` in
-`sessions.csv`. Test: `tests/test_profile.gd`.
+Which games use which assessment (decided Dec 8, 2026):
+
+| Games | Use | Not |
+| --- | --- | --- |
+| Memory Meadow, Melody Steps, Focus Finder, Listen & Discover, Connect & Draw, Quick Sums, Market Basket (memory, attention, perception, numbers) | Target accuracy: no tap target smaller than the size the patient hits reliably; whole hand: at least 90 mm | The reach check. Their layout is part of the task: a small workspace must not make the cards smaller or more crowded |
+| Ocean Rescue, Seed Quest (movement) | Reach check: litter and seeds inside a share of the reach (Easy 60 %, Medium 75 %, Hard 90 %). Timed reach: longer time limit, slower drones, longer dash warning (time to touch ÷ 1 s, ×1 to ×2) | |
+| Dosa Master | Timed reach: longer cooking and serving windows | The reach check (the pans are fixed art) |
+| Shape Spots (pegboard) | Reach check: spots inside the reach share | |
+| Pick and place assessment | Reach check: its spots are a share of the reach in each direction | |
+
+What the profile set is written to `GameParameter` (only what that game uses) and
+`TouchMode` in `sessions.csv`. Test: `tests/test_profile.gd`.
 
 To confirm with the team: the 1 s reference time, at most ×2 slower, the level shares.
+
 
 ### Phases
 

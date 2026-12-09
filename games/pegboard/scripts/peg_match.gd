@@ -9,6 +9,7 @@ extends Control
 ##
 ## Nothing is timed out and nothing is lost: a wrong board gets a gentle
 ## explanation, and a hint appears after 2 errors or 10 quiet seconds.
+## Each level lasts one minute; rounds follow each other until it is over.
 
 const Library = preload("res://games/pegboard/scripts/peg_library.gd")
 const Tracker = preload("res://games/pegboard/scripts/peg_tracker.gd")
@@ -17,7 +18,6 @@ const Sfx = preload("res://games/dosa/scripts/sfx.gd")
 const Shell = preload("res://scripts/common/game_shell.gd")
 
 const LEVELS := ["Match", "Shape only", "Clues", "Remember", "Sequence"]
-const ROUNDS := 6
 const SHOW_SECS := 3.0
 const SEQUENCE_SECS := 1.6
 const BLANK_SECS := 2.0
@@ -88,6 +88,7 @@ func _ready() -> void:
 		start_game())
 	shell.pause_changed.connect(func(_paused: bool): _toggle_pause())
 	shell.stop_pressed.connect(_show_menu)
+	shell.time_up.connect(_finish)
 	shell.extra_pressed.connect(_open_setup)
 	_show_menu()
 
@@ -134,9 +135,6 @@ func start_game() -> void:
 
 func _next_round() -> void:
 	round_no += 1
-	if round_no > ROUNDS:
-		_finish()
-		return
 	var count := 1
 	if level == 4:
 		count = 2 if round_no <= 3 or lib.objects().size() < 3 else 3
@@ -317,7 +315,7 @@ func first_try() -> int:
 	return results.filter(func(r): return r.errors == 0 and r.hints == 0).size()
 
 func stars() -> int:
-	return 3 if first_try() >= ROUNDS - 1 else (2 if first_try() >= 3 else 1)
+	return Shell.accuracy_stars(first_try(), results.size() - first_try()) if not results.is_empty() else 0
 
 func average_seconds() -> float:
 	var total := 0.0
@@ -326,19 +324,21 @@ func average_seconds() -> float:
 	return total / maxf(1.0, results.size())
 
 
+## The minute is over.
 func _finish() -> void:
+	if state in ["menu", "done"]: return
 	var errs := 0
 	for r in results:
 		errs += int(r.errors)
 	Library.log_session({"date": Time.get_datetime_string_from_system(), "level": LEVELS[level],
-		"first_try": first_try(), "rounds": ROUNDS, "errors": errs,
+		"first_try": first_try(), "rounds": results.size(), "errors": errs,
 		"avg_seconds": snappedf(average_seconds(), 0.1), "details": results})
 	Sfx.play(get_tree(), CHIME)
 	_talk("You finished! Thank you for playing.", "cheer")
 	for i in 3:
 		_sparkle(Vector2(700 + i * 400, 420), 40)
 	_go("done")
-	shell.finish(stars(), "Level finished", "Right first time %d of %d  •  %.1f s each" % [first_try(), ROUNDS, average_seconds()])
+	shell.finish(stars(), "Time is up!", "%d found  •  right first time %d  •  %.1f s each" % [results.size(), first_try(), average_seconds()])
 
 
 # ------------------------------------------------------------ confetti ----
@@ -365,7 +365,7 @@ func _draw() -> void:
 	var vs := get_viewport_rect().size
 	Art.background(self, vs, _t)
 	if state not in ["menu", "done"]:
-		shell.set_status("%s   •   %d of %d" % [LEVELS[level], mini(results.size() + 1, ROUNDS), ROUNDS])
+		shell.set_status("%s   •   found %d" % [LEVELS[level], results.size()])
 
 	Art.draw_pip(self, _mood, PIP, 420, _t)
 	if _say != "":

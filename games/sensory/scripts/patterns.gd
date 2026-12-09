@@ -3,16 +3,14 @@ extends Control
 ##   1 Connect     - tap the numbered dots in order
 ##   2 Copy        - tap dots on a blank grid to copy the pattern beside it
 ##   3 From memory - the pattern shows for a moment, then is hidden
-## A copy is checked by itself once enough dots are placed.
+## A copy is checked by itself once enough dots are placed. One minute per level.
 const Table = preload("res://scripts/core/table.gd")
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const Shell = preload("res://scripts/common/game_shell.gd")
 const Catalog = preload("res://games/sensory/scripts/pattern_catalog.gd")
 const Matcher = preload("res://games/sensory/scripts/pattern_matcher.gd")
-const Profile = preload("res://scripts/core/profile.gd")
 const FONT := preload("res://assets/fonts/Nunito-SemiBold.ttf")
 const SAVE := "user://sensory_progress.cfg"
-const ROUNDS := 6
 const RADIUS := 46.0
 ## Most points per pattern, per level.
 const MAX_POINTS := [5, 6, 8]
@@ -33,6 +31,8 @@ var level := 0
 var playing := false
 var paused := false
 var round_index := 0
+## Patterns finished this minute.
+var done := 0
 var mistakes := 0
 var score := 0
 var pattern: Dictionary = {}
@@ -62,11 +62,13 @@ func _ready() -> void:
 	shell.stop_pressed.connect(func():
 		playing = false
 		queue_redraw())
+	shell.time_up.connect(_finish)
 
 
 func start(chosen: int) -> void:
 	level = chosen
 	round_index = 0
+	done = 0
 	mistakes = 0
 	score = 0
 	paused = false
@@ -74,27 +76,22 @@ func start(chosen: int) -> void:
 	_wait = 0.0
 	_clear_in = 0.0
 	_shake = 0.0
-	# Smaller patterns first, never the same one twice in a session.
+	# Smaller patterns first; none comes again until all have been drawn.
 	_order = range(Catalog.DESIGNS.size()).filter(func(i): return Catalog.DESIGNS[i][2].size() <= MAX_POINTS[level])
 	_order.shuffle()
-	_order = _order.slice(0, ROUNDS)
 	_order.sort_custom(func(a, b): return Catalog.DESIGNS[a][2].size() < Catalog.DESIGNS[b][2].size())
 	new_round()
 
 
 func new_round() -> void:
-	var entry: Array = Catalog.DESIGNS[_order[round_index]]
+	var entry: Array = Catalog.DESIGNS[_order[round_index % _order.size()]]
 	pattern = {name = entry[0], grid = entry[2], closed = entry[0] in CLOSED}
 	targets = _place(pattern.grid, FULL if level == 0 else CANVAS)
-	# Connect: the dots stay inside the patient's reach (the Copy canvas stays put).
-	if level == 0:
-		var fitted := Profile.fit_layout(targets, Vector2(RADIUS, RADIUS) * 2.0, level)
-		for index in targets.size(): targets[index] = fitted[index]
 	drawn.clear()
 	reached = 0
 	solved = false
 	_look = LOOK_TIME if level == 2 else 0.0
-	shell.set_status("Pattern %d of %d" % [round_index + 1, ROUNDS])
+	shell.set_status("Patterns %d" % done)
 	# Recording (Session): in Connect every numbered dot is a target; in Copy and From
 	# memory the whole pattern is one.
 	if level == 0:
@@ -171,6 +168,8 @@ func _place_dot(point: Vector2) -> void:
 
 func _solve() -> void:
 	solved = true
+	done += 1
+	shell.set_status("Patterns %d" % done)
 	score += 100
 	shell.toast(["Well drawn!", "Lovely!", "Perfect!"][round_index % 3])
 	_wait = 1.4
@@ -188,8 +187,7 @@ func _process(delta: float) -> void:
 		_wait -= delta
 		if _wait <= 0.0:
 			round_index += 1
-			if round_index >= ROUNDS: _finish()
-			else: new_round()
+			new_round()
 	queue_redraw()
 
 
@@ -200,8 +198,8 @@ func _finish() -> void:
 	var best := maxi(score, int(config.get_value("pattern_levels", str(level), 0)))
 	config.set_value("pattern_levels", str(level), best)
 	config.save(SAVE)
-	var stars := 3 if mistakes <= 1 else (2 if mistakes <= 3 else 1)
-	shell.finish(stars, "Level %d complete!" % (level + 1), "%d patterns  •  best %d" % [ROUNDS, best])
+	var stars := 0 if done == 0 else (3 if mistakes <= 1 else (2 if mistakes <= 3 else 1))
+	shell.finish(stars, "Time is up!", "%d patterns  •  best %d" % [done, best])
 	queue_redraw()
 
 

@@ -39,7 +39,7 @@ func sounds() -> void:
 		game.shell.choose_level(level)
 		game.shell.begin()
 		assert(game.playing and game.level == level)
-		for round_index in game.LEVELS[level].rounds:
+		for round_index in game.deck.size() + 2:
 			var shown := 0
 			var right := -1
 			var wrong := -1
@@ -65,6 +65,9 @@ func sounds() -> void:
 			assert(game.round_index == round_index)
 			game.shell.resume()
 			game._process(1.4)
+		# Rounds go on past the deck until the minute is over.
+		assert(game.playing and game.found == game.deck.size() + 2)
+		minute(game)
 		assert(not game.playing and game.shell.state == "results")
 		assert(game.shell._stars[0].visible)
 	game.queue_free()
@@ -75,7 +78,7 @@ func patterns() -> void:
 	# Connect: wrong dot first, then the right order.
 	game.shell.choose_level(0)
 	game.shell.begin()
-	for round_index in game.ROUNDS:
+	for round_index in 7:
 		assert(game.targets.size() <= game.MAX_POINTS[0])
 		if round_index == 0 and game.targets.size() > 1:
 			game._tap_dot(game.targets[1])
@@ -85,6 +88,8 @@ func patterns() -> void:
 			game._tap_dot(point)
 		assert(game.solved)
 		game._process(1.5)
+	assert(game.shell.state == "playing" and game.done == 7)
+	minute(game)
 	assert(game.shell.state == "results")
 	# Copy: a shifted, larger copy counts; a wrong one clears itself.
 	game.shell.choose_level(1)
@@ -115,7 +120,7 @@ func numbers() -> void:
 		for level in 3:
 			game.shell.choose_level(level)
 			game.shell.begin()
-			for question in game.QUESTIONS:
+			for question in 12:
 				var values := []
 				for button in game._buttons:
 					if button.visible: values.append(int(button.get_meta("value")))
@@ -130,6 +135,8 @@ func numbers() -> void:
 				game.choose(right)
 				assert(game.solved)
 				game._process(1.2)
+			assert(game.shell.state == "playing" and game.right == 12)
+			minute(game)
 			assert(game.shell.state == "results" and game.shell._stars[2].texture != null)
 		game.queue_free()
 
@@ -145,18 +152,26 @@ func dosa() -> void:
 	fake.set_process(false)
 	game._on_picked(fake, "early", -1.0)
 	assert(game._served == 0)
-	for order in game.LEVELS[0].orders - 1: game._on_picked(fake, "perfect", 0.5)
-	assert(game._served == game.LEVELS[0].orders - 1)
+	for order in 20: game._on_picked(fake, "perfect", 0.5)
+	assert(game._served == 20 and game._state == game.GameState.PLAYING)
 	game.shell.pause()
-	var elapsed: float = game._elapsed
-	game._process(3.0)
-	assert(game._elapsed == elapsed and game._dosa_root.process_mode == Node.PROCESS_MODE_DISABLED)
+	var left: float = game.shell.time_left
+	game.shell.advance(3.0)
+	assert(game.shell.time_left == left and game._dosa_root.process_mode == Node.PROCESS_MODE_DISABLED)
 	game.shell.resume()
 	game._on_picked(fake, "late", 2.0)
-	assert(game._state == game.GameState.OVER and game.shell.state == "results")
+	minute(game)
+	assert(game._state == game.GameState.OVER and game.shell.state == "results" and game.shell._stars[2].visible)
+	# Nothing served in the minute: no stars.
 	game.shell.begin()
-	game._elapsed = 1000.0
-	game._process(0.1)
+	minute(game)
 	assert(game.shell.state == "results" and not game.shell._stars[0].visible)
 	fake.free()
 	game.queue_free()
+
+
+## Runs the shell's clock to the end of the trial.
+func minute(game) -> void:
+	game.shell.advance(game.shell.TRIAL_SECONDS - 0.5)
+	assert(game.shell.state == "playing")
+	game.shell.advance(0.6)

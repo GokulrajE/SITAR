@@ -95,11 +95,24 @@ static func id_problem(text: String) -> String:
 	return ""
 
 
+## Why an ID from the NeuroDash server cannot be a folder here ("" when it can). Server IDs
+## keep the server's spelling ("WhyNot"): the server matches them as written. They may also
+## have "_" and small letters.
+static func server_id_problem(text: String) -> String:
+	var id := text.strip_edges()
+	var rx := RegEx.create_from_string("^[A-Za-z0-9][A-Za-z0-9_-]*$")
+	if id == "" or id.length() > 40 or rx.search(id) == null or id.to_upper() in RESERVED: return "%s cannot be used here." % id
+	for p in patients():
+		if str(p.patient_id).to_upper() == id.to_upper(): return "%s is already registered." % id
+	return ""
+
+
 ## Registers a patient with the ID the therapist entered: creates the folder,
 ## configdata.csv and the index row. Returns {} when the ID cannot be used (see id_problem).
-static func create_patient(patient_id: String, info: Dictionary) -> Dictionary:
-	if id_problem(patient_id) != "": return {}
-	var id := clean_id(patient_id)
+## from_server: a patient on the NeuroDash list, logging in here for the first time.
+static func create_patient(patient_id: String, info: Dictionary, from_server := false) -> Dictionary:
+	if (server_id_problem(patient_id) if from_server else id_problem(patient_id)) != "": return {}
+	var id := patient_id.strip_edges() if from_server else clean_id(patient_id)
 	var p := info.duplicate(true)
 	p.patient_id = id
 	p.tile_colour = COLOURS[patients().size() % COLOURS.size()]
@@ -133,6 +146,33 @@ static func save_patient(p: Dictionary) -> void:
 	row.device = Store.device_name()
 	Store.append_csv(config_file(p.patient_id), CONFIG_FIELDS, [row])
 	update_index(p.patient_id, {"affected_arm": p.get("affected_arm", "")})
+
+
+## A patient registered here as "WHYNOT" is "WhyNot" on the NeuroDash server, which matches IDs
+## exactly: takes the server's spelling for the folder, configdata.csv and the index.
+## Only the capitals may differ. Returns whether the record now has `new_id`.
+static func respell(old_id: String, new_id: String) -> bool:
+	if old_id == new_id: return true
+	if old_id.to_upper() != new_id.to_upper() or load_patient(old_id).is_empty(): return false
+	var rows := Store.read_csv(config_file(old_id))
+	for r in rows: r.patient_id = new_id
+	# The folder: through a temporary name, as Windows ignores a change of capitals only.
+	var old_dir := Store.path(folder(old_id))
+	var tmp_dir := old_dir + "~respell"
+	if DirAccess.rename_absolute(old_dir, tmp_dir) != OK: return false
+	if DirAccess.rename_absolute(tmp_dir, Store.path(folder(new_id))) != OK:
+		DirAccess.rename_absolute(tmp_dir, old_dir)
+		return false
+	Store.write_csv(config_file(new_id), CONFIG_FIELDS, rows)
+	# The assessment copies for the server (timepoints.gd) take the same spelling.
+	var visits := Store.path("fullassessment".path_join(old_id))
+	if DirAccess.dir_exists_absolute(visits) and DirAccess.rename_absolute(visits, visits + "~respell") == OK:
+		DirAccess.rename_absolute(visits + "~respell", Store.path("fullassessment".path_join(new_id)))
+	var index := patients()
+	for entry in index:
+		if entry.patient_id == old_id: entry.patient_id = new_id
+	Store.write_csv(INDEX, INDEX_FIELDS, index)
+	return true
 
 
 ## Updates fields of one patient's index row (last session, last assessment).

@@ -147,6 +147,8 @@ func _ready() -> void:
 	shell.accent = Color("c0672b")
 	shell.dim = 0.25
 	shell.extra = "Chapters"
+	# Story levels end with their story, not after one minute.
+	shell.timed = false
 	add_child(shell)
 	shell.choose_level(_next_level())
 	shell.start_pressed.connect(start_level)

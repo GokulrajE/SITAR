@@ -30,11 +30,12 @@ func run_tests() -> void:
 	game.send_pulse()
 	assert(game.score == score)
 	game.shell.pause()
-	var time = game.remaining
+	var time = game.shell.time_left
 	position = game.player.position
 	var enemy_position = game.enemies[0].position
 	game._process(5)
-	assert(game.remaining == time and game.player.position == position and game.enemies[0].position == enemy_position)
+	game.shell.advance(5)
+	assert(game.shell.time_left == time and game.player.position == position and game.enemies[0].position == enemy_position)
 	game.shell.resume()
 	assert(game.state == "playing")
 	game.invincible = 0
@@ -46,24 +47,22 @@ func run_tests() -> void:
 	game.hearts = 1
 	game.invincible = 0
 	game.check_collisions()
-	assert(game.defeat_delay > 0)
-	game._process(1.01)
-	assert(game.state == "finished")
+	# The last heart lost: they fill up again and the minute goes on.
+	assert(game.state == "playing" and game.hearts == 3 and game.caught == 2)
 	game.shell.begin()
-	assert(game.state == "playing" and game.score == 0 and game.hearts == 3)
-	for index in range(10):
+	assert(game.state == "playing" and game.score == 0 and game.hearts == 3 and game.caught == 0)
+	for index in range(game.seed_goal() + 3):
 		game.crystals[0].position = game.player.position
 		game.check_collisions()
-	assert(game.win_delay > 0 and game.collected == 10)
-	game._process(1.0)
-	assert(game.state == "finished" and game.collected == 10)
-	# Level 3 has the heavier drone traffic; running out of time ends without stars.
+	assert(game.state == "playing" and game.collected == game.seed_goal() + 3)
+	game.shell.advance(game.shell.TRIAL_SECONDS + 0.1)
+	assert(game.state == "finished" and game.completed_level and game.shell._stars[2].visible)
+	# Level 3 has the heavier drone traffic; a minute with no seeds ends without stars.
 	game.shell.choose_level(2)
 	game.shell.begin()
 	assert(game.level == 2 and game.enemies.size() == 5)
 	game.clear_actors()
-	game.remaining = 0.01
-	game._process(0.02)
+	game.shell.advance(game.shell.TRIAL_SECONDS + 0.1)
 	assert(game.state == "finished" and not game.completed_level and game.shell.state == "results")
 	# Leaving from the pause screen returns to the start screen.
 	game.shell.begin()
@@ -77,6 +76,6 @@ func run_tests() -> void:
 	game.queue_free()
 	await process_frame
 	await process_frame
-	print("PASS: Seed Quest via the shell: controls, movement, collection, pulse/cooldown, pause freeze, damage/invincibility, defeat, win, timeout, replay, focus pause and persistence")
+	print("PASS: Seed Quest via the shell: controls, movement, collection, pulse/cooldown, pause freeze, damage/invincibility, hearts refill, one-minute trial, replay, focus pause and persistence")
 	await create_timer(0.15).timeout
 	quit()

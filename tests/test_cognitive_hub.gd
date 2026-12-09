@@ -36,29 +36,37 @@ func run_tests() -> void:
 		for value in range(game.cards.size() / 2):
 			for index in range(game.cards.size()):
 				if game.cards[index] == value: game.on_tile(index)
-		assert(game.state == "finished")
+		# A cleared meadow is planted again; the minute ends the level.
+		assert(game.state == "playing" and game.phase == "new_meadow")
 		assert(game.score == game.cards.size() / 2 * 100)
+		game.shell.time_up.emit()
+		assert(game.state == "finished")
 	game.mode = 1
 	game.start_session()
 	while game.phase != "": game.advance_phase()
 	game.on_tile((game.sequence[0] + 1) % 6)
 	assert(game.phase == "repeat_sequence" and game.score == 0)
-	while game.state == "playing":
+	for tune in game.melody_goal() + 2:
 		while game.phase != "": game.advance_phase()
 		var sequence = game.sequence.duplicate()
 		for index in sequence: game.on_tile(index)
-	assert(game.score > 0)
+	# After a whole tune a new, short one begins.
+	assert(game.state == "playing" and game.stage == 3 and game.score > 0)
+	game.shell.time_up.emit()
+	assert(game.state == "finished")
 	game.mode = 2
 	game.start_session()
 	var target_index = game.cards.find(game.target)
 	game.on_tile(target_index)
 	assert(game.score == 50)
 	game.toggle_pause()
-	var remaining = game.remaining
+	var elapsed = game.elapsed
 	game._process(20)
-	assert(game.remaining == remaining)
+	assert(game.elapsed == elapsed)
 	game.toggle_pause()
 	game._process(100)
+	assert(game.state == "playing")
+	game.shell.time_up.emit()
 	assert(game.state == "finished")
 	game.start_session()
 	assert(game.score == 0 and game.attempts == 0)

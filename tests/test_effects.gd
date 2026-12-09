@@ -49,15 +49,16 @@ func run_tests() -> void:
 	game.collected = 9
 	game.crystals[0].position = game.player.position
 	game.check_collisions()
-	assert(game.win_delay > 0 and game.shell.state != "results")
-	game._process(0.45)
-	assert(game.state == "playing")
+	# Seeds keep growing until the minute is over.
+	assert(game.collected == 10 and game.state == "playing" and game.shell.state != "results")
 	game._process(0.5)
+	assert(game.state == "playing")
+	game.shell.time_up.emit()
 	assert(game.state == "finished" and game.shell.state == "results")
 	game.start_session()
 	assert(game.score == 0 and game.win_delay == 0 and game.ready_notifications == 1)
 	game.queue_free()
 	await process_frame
-	print("PASS: minimal HUD, crystal score/effect, pause-safe animation, cooldown cue once, effect cleanup, final-pickup celebration and replay reset")
+	print("PASS: minimal HUD, crystal score/effect, pause-safe animation, cooldown cue once, effect cleanup, one-minute end and replay reset")
 	quit()
 

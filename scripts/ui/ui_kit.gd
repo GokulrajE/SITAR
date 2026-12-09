@@ -300,11 +300,15 @@ static func field(title: String, control: Control, title_width := 420.0) -> HBox
 
 
 ## A large on-screen keyboard for the touch table (it has no keyboard): digits,
-## letters A-Z and "-", with delete and clear. Each key types into `target`.
-static func keyboard(target: LineEdit, key := 92.0) -> VBoxContainer:
+## letters A-Z and "-", with delete and clear. Each key types into `target`: a text field,
+## or a Callable that returns the field to type into (one keyboard for several fields).
+## `extra` adds a row of keys, e.g. ".:/_" for an address or a file path.
+static func keyboard(target: Variant, key := 92.0, extra := "") -> VBoxContainer:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 10)
-	for keys in ["1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM"]:
+	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM"]
+	if extra != "": rows.append(extra)
+	for keys in rows:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -318,7 +322,9 @@ static func keyboard(target: LineEdit, key := 92.0) -> VBoxContainer:
 	return col
 
 
-static func _type(target: LineEdit, k: String) -> void:
+static func _type(target_or_finder: Variant, k: String) -> void:
+	var target: LineEdit = target_or_finder.call() if target_or_finder is Callable else target_or_finder
+	if target == null: return
 	match k:
 		"BACK": target.text = target.text.left(maxi(target.text.length() - 1, 0))
 		"CLEAR": target.text = ""

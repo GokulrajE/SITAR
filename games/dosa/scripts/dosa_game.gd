@@ -1,6 +1,6 @@
 extends Node2D
 ## Dosa Master: customers are waiting. Watch every pan and lift each dosa
-## while its ring glows green. The round ends when every order is served.
+## while its ring glows green. Orders keep coming for one minute.
 ## A ring around each pan shows cooking (filling), ready (green) and burning (red).
 const Shell = preload("res://scripts/common/game_shell.gd")
 const Profile = preload("res://scripts/core/profile.gd")
@@ -8,9 +8,9 @@ const Profile = preload("res://scripts/core/profile.gd")
 enum GameState { SETUP, PLAYING, FINISHING, OVER }
 
 const LEVELS := [
-	{orders = 6, max_dosas = 2, spawn_min = 3.0, spawn_max = 5.0, cooking_duration = 7.0, ready_window = 2.5, seconds = 150.0},
-	{orders = 10, max_dosas = 4, spawn_min = 2.0, spawn_max = 3.0, cooking_duration = 6.0, ready_window = 1.8, seconds = 150.0},
-	{orders = 14, max_dosas = 6, spawn_min = 1.0, spawn_max = 2.0, cooking_duration = 5.0, ready_window = 1.2, seconds = 150.0},
+	{max_dosas = 2, spawn_min = 3.0, spawn_max = 5.0, cooking_duration = 7.0, ready_window = 2.5},
+	{max_dosas = 4, spawn_min = 2.0, spawn_max = 3.0, cooking_duration = 6.0, ready_window = 1.8},
+	{max_dosas = 6, spawn_min = 1.0, spawn_max = 2.0, cooking_duration = 5.0, ready_window = 1.2},
 ]
 
 const _SND_DIR := "res://assets/images/dosa_early_late_vfx_and_sounds/sounds/"
@@ -35,7 +35,6 @@ const POINTS_LATE := 50
 var shell: Control
 var _state: GameState = GameState.SETUP
 var _level := 0
-var _elapsed := 0.0
 var _paused := false
 var _score := 0
 var _served := 0
@@ -65,7 +64,7 @@ func _ready() -> void:
 	shell = Shell.new()
 	shell.title = "Dosa Master"
 	shell.levels = ["Easy", "Medium", "Hard"]
-	shell.notes = ["6 orders, 2 pans", "10 orders, 4 pans", "14 orders, 6 pans"]
+	shell.notes = ["2 pans", "4 pans", "6 pans, quicker"]
 	shell.accent = Color("b8642a")
 	shell.dim = 0.35
 	_ui.add_child(shell)
@@ -74,6 +73,7 @@ func _ready() -> void:
 	shell.stop_pressed.connect(func():
 		_stop()
 		_state = GameState.SETUP)
+	shell.time_up.connect(_end)
 
 
 func start(level: int) -> void:
@@ -86,7 +86,6 @@ func start(level: int) -> void:
 	_late = 0
 	_early = 0
 	_missed = 0
-	_elapsed = 0.0
 	_state = GameState.PLAYING
 	_set_paused(false)
 	_set_chef(CHEF_IDLE, 0.0)
@@ -100,16 +99,8 @@ func start(level: int) -> void:
 	_update_status()
 
 
-func _process(delta: float) -> void:
-	if _state != GameState.PLAYING or _paused: return
-	_elapsed += delta
-	if _elapsed >= LEVELS[_level].seconds: _end(false)
-	_update_status()
-
-
 func _update_status() -> void:
-	var left := maxf(0.0, LEVELS[_level].seconds - _elapsed)
-	shell.set_status("Served %d of %d   •   %d:%02d" % [_served, LEVELS[_level].orders, int(left / 60.0), int(left) % 60])
+	shell.set_status("Served %d" % _served)
 
 
 func _set_paused(value: bool) -> void:
@@ -169,7 +160,6 @@ func _serve(points: int, at: Vector2, word: String, colour: Color) -> void:
 	_score += points
 	_popup(word, colour, at)
 	_update_status()
-	if _served >= LEVELS[_level].orders: _end(true)
 
 
 func _on_burnt(dosa: DosaEntity) -> void:
@@ -181,19 +171,18 @@ func _on_burnt(dosa: DosaEntity) -> void:
 	_set_chef(CHEF_BURNT)
 
 
-func _end(served_all: bool) -> void:
+## The minute is over.
+func _end() -> void:
 	_state = GameState.OVER
 	_spawner.stop()
 	for child in _dosa_root.get_children(): child.queue_free()
 	Sfx.play(get_tree(), SND_GAMEOVER)
-	var orders: int = LEVELS[_level].orders
-	if served_all:
-		var share := float(_perfect) / maxf(1.0, float(_served + _missed + _early))
-		var stars := 3 if share >= 0.8 else (2 if share >= 0.5 else 1)
+	var stars := 0
+	if _served > 0:
+		var share := float(_perfect) / float(_served + _missed + _early)
+		stars = 3 if share >= 0.8 else (2 if share >= 0.5 else 1)
 		_set_chef(CHEF_HAPPY, 0.0)
-		shell.finish(stars, "All %d orders served!" % orders, "%d perfect  •  %d crispy  •  %d burnt" % [_perfect, _late, _missed])
-	else:
-		shell.finish(0, "Time is up", "%d of %d orders served. Try again!" % [_served, orders])
+	shell.finish(stars, "Time is up!", "%d served  •  %d perfect  •  %d crispy  •  %d burnt" % [_served, _perfect, _late, _missed])
 
 
 func _shake_stove(dosa: DosaEntity) -> void:

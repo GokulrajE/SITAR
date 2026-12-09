@@ -54,6 +54,8 @@ const SAME_PLACE_MM := 25.0
 const PLACE_LIMIT_MS := 30000.0
 const BACK_LIMIT_MS := 15000.0
 const FEEDBACK_S2 := 1.4
+## After the board lands: the landing plays first, then the call back home.
+const BACK_CALL_S := 0.5
 const BOARDS_TEXT := "Record a board in the pegboard set-up first."
 const PP_TRY_FIELDS := ["n", "key", "deg", "board", "object", "dist_mm", "target_x_mm", "target_y_mm",
 	"from_x_mm", "from_y_mm", "practice", "valid", "invalid_reason", "end", "on_target", "foreperiod_ms",
@@ -345,6 +347,7 @@ func _on_placed(b: String, centre_px: Vector2) -> void:
 		"angle": rad_to_deg(float(tracker.present[board].get("angle", 0.0))) if tracker.present.has(board) else null}
 	phase = "back"
 	_reward_at = _anim
+	_home_since = -1.0                          # the white circle calls the hand back
 	if c.distance_to(target_mm(current.key)) <= PL.ON_TARGET_MM: _play("good")
 
 
@@ -398,6 +401,7 @@ func _process(delta: float) -> void:
 				_end_try("no place")
 		"back":
 			var since := _on_home_since()
+			_home_since = since
 			if since >= 0.0 and clock_ms - since >= GHOST_MS:
 				_back_at = since
 				_end_try("placed")
@@ -488,7 +492,7 @@ func _update_prompt() -> void:
 		"go":
 			text = "Pick up the board and put it on the circle"
 		"back":
-			text = "Now back to the white circle"
+			text = "Now back to the white circle" if _home_since < 0.0 else "Well done!"
 		"pause":
 			var last: Dictionary = tries.back() if not tries.is_empty() else {}
 			if last.get("end", "") == "slid": text = "Please lift the board, don’t slide it"
@@ -789,6 +793,7 @@ func _draw() -> void:
 	_draw_home(home)
 	if phase == "go": _draw_cue(r_px)
 	if phase in ["back", "pause"] and not _place.is_empty(): _draw_placed_now(r_px)
+	if phase == "back": _draw_call_home(home)
 	if phase == "pause" and not tries.is_empty(): _draw_placed(tries.back(), r_px)
 	_draw_boards(r_px)
 	if phase == "last_check" and not tries.is_empty():
@@ -810,6 +815,23 @@ func _draw_home(home: Vector2) -> void:
 		var held := clampf((clock_ms - _home_since) / HOLD_MS, 0.0, 1.0)
 		draw_arc(home, dot + 10.0, -PI / 2, -PI / 2 + TAU * held, 48, GOLD, 6.0, true)
 	if phase == "ready": draw_arc(home, dot + 10.0, 0, TAU, 48, GOLD, 6.0, true)
+
+
+## Board down: once the landing has played, soft arrows run from the board to the white
+## circle and a halo breathes around it until the hand rests there (then a gold ring).
+func _draw_call_home(home: Vector2) -> void:
+	if _place.is_empty() or _anim - _reward_at < BACK_CALL_S: return
+	var dot := (HOME_DRAW_HAND_MM if _hand() else HOME_DRAW_MM) / Table.mm_per_px()
+	if _home_since >= 0.0:
+		draw_arc(home, dot + 10.0, 0, TAU, 48, GOLD, 6.0, true)
+		return
+	var fade_in := clampf((_anim - _reward_at - BACK_CALL_S) / 0.4, 0.0, 1.0)
+	var breathe := 0.5 + 0.5 * sin((_anim - _reward_at) * TAU / 1.6)
+	draw_circle(home, dot + 14.0 + 10.0 * breathe, Color(HOME, (0.10 + 0.10 * breathe) * fade_in), true, -1.0, true)
+	# The arrows start at the board's edge, not under it.
+	var board_at := _px(_place.mm)
+	var edge := PL.BOARD_R_MM / Table.mm_per_px() + 20.0 - 50.0
+	_draw_way_back(board_at + (home - board_at).normalized() * edge, home)
 
 
 ## Set-up: where the therapist stands the board, a dashed board-sized circle.

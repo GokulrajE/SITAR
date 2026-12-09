@@ -8,9 +8,12 @@ extends Node
 ##   assessment/<kind>.csv                            one row per assessment of that kind
 ##   assessment/tries/2026-12-07T10-30-15-<kind>-tries.csv     that assessment's tries
 ##   applog/2026-12-07T10-15-00-sess03-application.log         what happened, one line each
+## and a copy of each saved assessment in <data folder>/fullassessment/<ID>/<limb>/A<n>/, one
+## timepoint per login, locked when the session ends, for the NeuroDash server (timepoints.gd).
 ## A session starts when the patient taps their tile and ends with "done" (or when the app
-## closes); its number (sess03) counts every session of the patient. Practice mode
-## ("try without saving") records nothing.
+## closes). Its number (sess03) counts the sessions in which games were played: a login
+## with only an assessment (or nothing) does not use up a number, so the next one gets the
+## same number. Practice mode ("try without saving") records nothing.
 ##
 ## Games are recorded by the shared game shell: begin_trial() when a level starts,
 ## end_trial() when it ends. The game itself only reports what happens in it:
@@ -20,8 +23,13 @@ const Store = preload("res://scripts/core/store.gd")
 const Patients = preload("res://scripts/core/patient_store.gd")
 const Table = preload("res://scripts/core/table.gd")
 const Profile = preload("res://scripts/core/profile.gd")
+const Timepoints = preload("res://scripts/core/timepoints.gd")
 
 signal changed
+## A trial's row was written to the patient's sessions.csv (NeuroDash uploads it).
+signal trial_saved(patient_id: String)
+## A recorded session ended: the patient logged out, another one logged in, or the app closed.
+signal session_ended(patient_id: String, ended_by: String)
 
 const FLUSH_SECONDS := 1.0
 ## Moving games (a boat, a hero) get a STATE row this often, with the player's position.
@@ -68,6 +76,10 @@ var _player := Vector2.INF
 var _state := ""
 var _state_in := 0.0
 var _trial_in_session := 0
+## This login's visit folder per limb (fullassessment/<ID>/<limb>/A<n>/<run>), made on the first save.
+var _visits := {}
+## The timepoints locked when the last session ended ("left A1", ...): sent to the server.
+var last_locked: Array = []
 
 
 func _ready() -> void:
@@ -107,6 +119,7 @@ func start(id: String) -> void:
 	session_number = next_session_number(id)
 	session_id = "sess%02d" % session_number
 	_trial_in_session = 0
+	_visits = {}
 	Store.ensure_dir(Patients.folder(id).path_join("sessions"))
 	Store.ensure_dir(Patients.folder(id).path_join("rawdata"))
 	_applog = Patients.folder(id).path_join("applog/%s-%s-application.log" % [_stamp(), session_id])
@@ -124,11 +137,15 @@ func end(ended_by := "done") -> void:
 	if not recording(): return
 	if trial_open(): end_trial(-1, "session ended")
 	_close_raw()
-	_log("session_end", {"ended_by": ended_by})
+	# The visit is over: its assessments (and any left unlocked by a crash) are ready to send.
+	last_locked = Timepoints.lock_all(patient_code())
+	_log("session_end", {"ended_by": ended_by, "locked": last_locked})
 	_flush()
+	session_ended.emit(patient_code(), ended_by)
 	session_id = ""
 	session_number = 0
 	check_in = {}
+	_visits = {}
 	_applog = ""
 	changed.emit()
 
@@ -141,18 +158,12 @@ func finish(ended_by := "done") -> void:
 	changed.emit()
 
 
-## 1 + the highest session number found in the patient's files (sessions.csv, raw files
-## and app logs all carry it), so every started session gets its own number.
+## The session number of the last row of sessions.csv + 1 (1 when there is none). Rows are
+## only written for games played, so a session with only an assessment (or nothing) does
+## not use up a number.
 static func next_session_number(id: String) -> int:
-	var top := 0
-	for row in Store.read_csv(Patients.folder(id).path_join("sessions/sessions.csv")):
-		top = maxi(top, str(row.get("SessionNumber", "0")).to_int())
-	var rx := RegEx.create_from_string("sess(\\d+)")
-	for sub in ["rawdata", "applog"]:
-		for name in Store.list_files(Patients.folder(id).path_join(sub)):
-			var m := rx.search(name)
-			if m: top = maxi(top, m.get_string(1).to_int())
-	return top + 1
+	var rows := Store.read_csv(Patients.folder(id).path_join("sessions/sessions.csv"))
+	return (str(rows[-1].get("SessionNumber", "0")).to_int() if not rows.is_empty() else 0) + 1
 
 
 # ---------------------------------------------------------------- games played (trials)
@@ -170,9 +181,9 @@ func begin_trial(game: String, level: int, level_name := "", params := {}) -> vo
 	_close_raw()
 	_trial_in_session += 1
 	var key := game_key(game)
-	# What the patient profile set for this level (reach share, smallest target, slowing).
+	# What the patient profile set for this game and level (reach share, smallest target, slowing).
 	params = params.duplicate()
-	params.merge(Profile.params(level), false)
+	params.merge(Profile.params(level, key), false)
 	touch_mode = Profile.touch_mode()
 	var today_rows := Store.read_csv(_sessions_file()).filter(
 		func(r): return str(r.get("DateTime", "")).begins_with(Store.today()))
@@ -186,6 +197,10 @@ func begin_trial(game: String, level: int, level_name := "", params := {}) -> vo
 		"TrialStartTime": _trial.started, "TrialNumberDay": _trial.day,
 		"TrialNumberSession": _trial_in_session, "GameParameter": JSON.stringify(params)})
 	_row("START", {"GameState": "level %d" % (level + 1)})
+	# The trial belongs to the scene it starts in: a game that starts in the frame it opens
+	# is not taken for "left" when the scene change is noticed a frame later.
+	var scene := get_tree().current_scene if is_inside_tree() else null
+	if scene: _scene = scene.scene_file_path
 	_log("game_start", {"game": key, "level": level + 1, "file": name})
 
 
@@ -222,6 +237,7 @@ func end_trial(stars := -1, ended_by := "finished", extra := {}) -> void:
 	_log("game_end", {"game": _trial.game, "level": _trial.level, "stars": stars, "ended_by": ended_by})
 	_trial = {}
 	_close_raw()
+	trial_saved.emit(patient_code())
 
 
 ## The shell's pause screen: paused time is not active time.
@@ -353,9 +369,14 @@ func save_assessment(kind: String, summary: Dictionary, fields: Array, tries: Ar
 	Patients.add_assessment(patient_code(), kind, ASSESSMENT_FIELDS + fields, row)
 	Patients.update_index(patient_code(), {"last_assessment": now})
 	_log("assessment_saved", {"kind": kind, "tries": tries_rel.get_file(), "raw": raw_name})
+	var raw_rel := _raw if _assessment_kind == kind else ""
 	if _assessment_kind == kind:
 		_row("END", {"GameState": "saved"})
 		_close_raw()
+	# A copy in this login's visit for the NeuroDash server (timepoints.gd).
+	var limb := Timepoints.limb_for(kind, str(row.arm if str(row.arm) != "" else patient.get("affected_arm", "")))
+	if not _visits.has(limb): _visits[limb] = Timepoints.open_visit(patient_code(), limb)
+	Timepoints.add(_visits[limb], kind, ASSESSMENT_FIELDS + fields, row, tries_rel, raw_rel)
 	return results
 
 

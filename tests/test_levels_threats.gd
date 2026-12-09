@@ -15,24 +15,26 @@ func run_tests() -> void:
 		garden.difficulty = level
 		garden.start_session()
 		assert(garden.buttons.size() == [6, 9, 12][level])
-		for match_index in range(garden.focus_goal()):
+		# Objects keep coming past the old goal until the minute is over.
+		for match_index in range(garden.focus_goal() + 2):
 			garden.on_tile(garden.cards.find(garden.target))
-			if garden.state == "playing": garden.advance_phase()
-		assert(garden.completed_level and garden.score == garden.focus_goal() * 50)
+			assert(garden.state == "playing")
+			garden.advance_phase()
+		garden.shell.time_up.emit()
+		assert(garden.completed_level and garden.score == (garden.focus_goal() + 2) * 50)
 		assert(garden.shell._next.visible == (level < 2))
+	# A cleared meadow is planted again.
 	garden.mode = 0
-	garden.difficulty = 1
+	garden.difficulty = 0
 	garden.start_session()
-	garden._process(181)
-	assert(garden.state == "finished" and not garden.completed_level)
-	garden.mode = 2
-	garden.difficulty = 2
-	garden.start_session()
-	var before = garden.remaining
-	var wrong := 0
-	while garden.cards[wrong] == garden.target: wrong += 1
-	garden.on_tile(wrong)
-	assert(garden.remaining == before - 3)
+	for pair in garden.cards.size() / 2:
+		var both := []
+		for index in garden.cards.size():
+			if garden.cards[index] == pair: both.append(index)
+		for index in both: garden.on_tile(index)
+	assert(garden.state == "playing" and garden.phase == "new_meadow" and garden.correct == 4)
+	garden.advance_phase()
+	assert(garden.matched.is_empty() and garden.phase == "" and garden.cards.size() == 8)
 	garden.queue_free()
 	await process_frame
 	var game = load("res://games/adventure/scenes/adventure.tscn").instantiate()
@@ -41,7 +43,7 @@ func run_tests() -> void:
 		game.level = level
 		game.start_session()
 		assert(game.enemies.size() == 3 + level)
-		assert(game.seed_goal() == [10, 14, 18][level])
+		assert(game.seed_goal() == [8, 12, 16][level])
 	game.level = 2
 	game.start_session()
 	game.clear_actors()
@@ -80,11 +82,12 @@ func run_tests() -> void:
 	game.collected = game.seed_goal() - 1
 	game.crystals[0].position = game.player.position
 	game.check_collisions()
-	game._process(1)
+	assert(game.state == "playing")
+	game.shell.time_up.emit()
 	assert(game.completed_level and game.shell._next.visible)
 	game.shell._next.pressed.emit()
 	assert(game.level == 1 and game.state == "playing" and game.score == 0)
 	game.queue_free()
 	await process_frame
-	print("PASS: level goals, cognitive timeout/penalty, harder populations, charge warning, pause, swept damage, pulse cancellation and next level")
+	print("PASS: level goals, cognitive endless rounds, harder populations, charge warning, pause, swept damage, pulse cancellation and next level")
 	quit()

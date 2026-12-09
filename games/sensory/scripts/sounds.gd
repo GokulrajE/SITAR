@@ -1,7 +1,6 @@
 extends Control
 ## Listen & Discover: a sound plays by itself, then the player taps its picture.
-## The big speaker replays it at any time. Rounds move on by themselves.
-const Profile = preload("res://scripts/core/profile.gd")
+## The big speaker replays it at any time. Rounds move on by themselves for one minute.
 const Shell = preload("res://scripts/common/game_shell.gd")
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const ATLAS := preload("res://assets/images/sensory/atlas.png")
@@ -19,9 +18,9 @@ const ITEMS = [
 	{name = "Bell", category = "Everyday", cell = 5, audio = "bell"},
 ]
 const LEVELS = [
-	{choices = 2, rounds = 4, seconds = 7.0, pool = [0, 1, 2, 3]},
-	{choices = 3, rounds = 6, seconds = 7.0, pool = [0, 1, 2, 3, 4, 5, 6, 7, 8]},
-	{choices = 4, rounds = 9, seconds = 3.0, pool = [0, 1, 2, 3, 4, 5, 6, 7, 8]},
+	{choices = 2, seconds = 7.0, pool = [0, 1, 2, 3]},
+	{choices = 3, seconds = 7.0, pool = [0, 1, 2, 3, 4, 5, 6, 7, 8]},
+	{choices = 4, seconds = 3.0, pool = [0, 1, 2, 3, 4, 5, 6, 7, 8]},
 ]
 const SAVE := "user://sensory_progress.cfg"
 const SPEAKER := Vector2(960, 330)
@@ -33,6 +32,8 @@ var paused := false
 var round_index := 0
 var answer := 0
 var mistakes := 0
+## Sounds found this minute.
+var found := 0
 var score := 0
 var solved := false
 var deck: Array = []
@@ -75,12 +76,14 @@ func _ready() -> void:
 		playing = false
 		audio.stop()
 		_show_board(false))
+	shell.time_up.connect(_finish)
 	_show_board(false)
 
 
 func start(chosen: int) -> void:
 	level = chosen
 	round_index = 0
+	found = 0
 	mistakes = 0
 	score = 0
 	paused = false
@@ -95,6 +98,11 @@ func start(chosen: int) -> void:
 
 func new_round() -> void:
 	solved = false
+	# A fresh order each time the deck runs out, never the same sound twice in a row.
+	if round_index > 0 and round_index % deck.size() == 0:
+		var last = deck[-1]
+		deck.shuffle()
+		if deck[0] == last: deck.reverse()
 	answer = deck[round_index % deck.size()]
 	var options := [answer]
 	var others: Array = LEVELS[level].pool.duplicate()
@@ -118,14 +126,7 @@ func new_round() -> void:
 		card.set_meta("item", options[index])
 		card.set_meta("look", "idle")
 		card.disabled = false
-	# The patient profile: the pictures stay inside the reach for this level.
-	var centres := []
-	for index in count: centres.append(_cards[index].position + _cards[index].size * 0.5)
-	var fit := Profile.fit_sized(centres, _cards[0].size, level)
-	for index in count:
-		_cards[index].size = fit.item
-		_cards[index].position = fit.centres[index] - fit.item * 0.5
-	shell.set_status("Sound %d of %d" % [round_index + 1, LEVELS[level].rounds])
+	shell.set_status("Found %d" % found)
 	# Recording (Session): the picture of the sound is the target.
 	var right := options.find(answer)
 	Session.target_shown(round_index + 1, _cards[right].position + _cards[right].size * 0.5, 0.0,
@@ -146,6 +147,8 @@ func choose(index: int) -> void:
 	var card := _cards[index]
 	if int(card.get_meta("item")) == answer:
 		solved = true
+		found += 1
+		shell.set_status("Found %d" % found)
 		Session.target_hit(round_index + 1, card.position + card.size * 0.5, {"sound": ITEMS[answer].name})
 		score += 100 if card.get_meta("look") == "idle" else 0
 		card.set_meta("look", "right")
@@ -181,8 +184,7 @@ func _process(delta: float) -> void:
 		_wait -= delta
 		if _wait <= 0.0:
 			round_index += 1
-			if round_index >= LEVELS[level].rounds: _finish()
-			else: new_round()
+			new_round()
 	queue_redraw()
 
 
@@ -195,8 +197,7 @@ func _finish() -> void:
 	var best := maxi(score, int(config.get_value("sound_levels", str(level), 0)))
 	config.set_value("sound_levels", str(level), best)
 	config.save(SAVE)
-	var stars := 3 if mistakes == 0 else (2 if mistakes <= 2 else 1)
-	shell.finish(stars, "Level %d complete!" % (level + 1), "%d points  •  best %d" % [score, best])
+	shell.finish(Shell.accuracy_stars(found, mistakes), "Time is up!", "%d sounds found  •  %d points  •  best %d" % [found, score, best])
 
 
 func _show_board(value: bool) -> void:

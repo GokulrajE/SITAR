@@ -46,6 +46,7 @@ func run_for(g, secs: float) -> void:
 		g._t += 0.05
 		if "playing" in g and g.playing and not g.paused:
 			g.step(0.05)
+		if "shell" in g and g.shell: g.shell.advance(0.05)
 		t += 0.05
 
 
@@ -135,7 +136,7 @@ func run() -> void:
 		right = g.lib.board_of(s.kind)
 		put(g, right, s.pos)
 	run_for(g, 1.0)
-	assert(not g.playing and g.caught == 8 and g.shell.state == "results", "Session of 8 spots")
+	assert(not g.playing and g.caught >= 8 and g.shell.state == "results", "Spots keep coming for one minute")
 	assert(g.stars() == 3)
 	lift(g, right)
 
@@ -203,11 +204,11 @@ func run() -> void:
 				run_for(h, 0.5)
 				lift(h, board)
 		run_for(h, 0.6)
-	assert(not h.playing and h.caught == 12 and h.stars() == 3, "All 12 caught")
+	assert(not h.playing and h.caught >= 12 and h.stars() == 3, "Bubbles keep coming for one minute")
 	# Unpicked bubbles float away and count as missed.
 	h.shell.choose_level(2)
 	h.shell.begin()
 	run_for(h, 60.0)
-	assert(not h.playing and h.caught == 0 and h.missed == 16 and h.stars() == 1)
+	assert(not h.playing and h.caught == 0 and h.missed > 4 and h.stars() == 0)
 	print("PASS: Shape Match pad-only, no rest area, resting boards ignored, bubbles bounce off resting boards, Shape Spots (one, pair, quick, errors, pause), Hand & Shape (drift, hand taps, board catches, misses)")
 	quit()

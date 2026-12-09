@@ -1,10 +1,12 @@
 extends RefCounted
 ## The patient profile: what the latest assessments say, in a form the games can use.
 ## Games never read assessment files themselves; they ask here.
-##   reach check      -> targets stay inside the patient's reach (a share of it per level)
-##   target accuracy  -> no tap target smaller than the size they hit reliably
+##   reach check      -> movement and pegboard games: targets inside the patient's reach
+##                       (a share of it per level). Not the memory, attention, perception
+##                       and number games: their layout is part of the task and stays as made.
+##   target accuracy  -> tap games: no target smaller than the size they hit reliably
 ##   touch mode       -> whole hand: no tap target under HAND_MM
-##   timed reach      -> slower patients get longer windows and slower movers
+##   timed reach      -> movement games: longer windows and slower movers
 ## With no patient (practice mode) or no assessment yet, every answer is "no change",
 ## so the games play exactly as before.
 const Store = preload("res://scripts/core/store.gd")
@@ -114,106 +116,11 @@ static func fit_point(at_px: Vector2, level: int) -> Vector2:
 	return home + v.normalized() * limit / Table.mm_per_px()
 
 
-## A group of targets that belong together (a row of answers, a grid of cards), as their
-## centres (screen px) and the size of one target. Returns the new centres: unchanged when
-## all are reachable (or there is no reach check); otherwise, step by step and keeping the
-## layout, the group is
-##   1 moved sideways so it is centred over the home spot,
-##   2 moved toward the home spot (staying on the screen),
-##   3 drawn together toward the home spot, but never so far that two targets overlap.
-## If it still does not fit, the closest arrangement is returned.
-static func fit_layout(centres: Array, item: Vector2, level: int, screen := Vector2(1920, 1080)) -> Array:
-	var pts: Array = centres.map(func(c): return Vector2(c))
-	if not has_reach() or pts.is_empty() or _all_reachable(pts, level): return pts
-	var home: Vector2 = current().home
-	var half := item * 0.5 + Vector2(8, 8)
-	pts = _moved(pts, Vector2(home.x - _box(pts).get_center().x, 0.0))
-	pts = _on_screen(pts, half, screen)
-	for step in 80:
-		if _all_reachable(pts, level): return pts
-		var box := _box(pts)
-		var toward := (home - box.get_center())
-		if toward.length() < 10.0: break
-		var next := _on_screen(_moved(pts, toward.normalized() * 10.0), half, screen)
-		if _box(next).position.is_equal_approx(box.position): break
-		pts = next
-	var tightest := _tightest(pts, item + Vector2(16, 16))
-	var scale := 1.0
-	while scale - 0.05 >= tightest and not _all_reachable(pts, level):
-		scale -= 0.05
-		pts = pts.map(func(c): return home + (c - home) * (scale / (scale + 0.05)))
-		pts = _on_screen(pts, half, screen)
-	return pts
-
-
-## Like fit_layout, but when the group does not fit at full size its targets may also get
-## smaller, step by step, down to the patient's smallest target (target accuracy) and never
-## below SMALLEST_SHARE of the design size. Returns {centres, item}.
-const SMALLEST_SHARE := 0.5
-static func fit_sized(centres: Array, item: Vector2, level: int, screen := Vector2(1920, 1080)) -> Dictionary:
-	var out := fit_layout(centres, item, level, screen)
-	if _all_reachable(out, level): return {"centres": out, "item": item}
-	var floor_px := maxf(min_target_px(), minf(item.x, item.y) * SMALLEST_SHARE)
-	var size := item
-	while minf(size.x, size.y) * 0.9 >= floor_px - 0.01:
-		size *= 0.9
-		# Smaller targets: the same layout drawn together around its centre.
-		var box := _box(centres)
-		var pts := centres.map(func(c): return box.get_center() + (Vector2(c) - box.get_center()) * (size.x / item.x))
-		out = fit_layout(pts, size, level, screen)
-		if _all_reachable(out, level): break
-	return {"centres": out, "item": size}
-
-
-## How many of a group's targets are outside the reach share.
-static func out_of_reach(centres: Array, level: int) -> int:
-	return centres.filter(func(c): return not reachable(c, level)).size()
-
-
 ## A single target (a spot, a dot): itself when reachable, else the reachable point on the
 ## line from home (kept on the screen).
 static func fit_one(at_px: Vector2, level: int, radius_px := 0.0, screen := Vector2(1920, 1080)) -> Vector2:
 	var p := fit_point(at_px, level)
 	return p.clamp(Vector2(radius_px, radius_px), screen - Vector2(radius_px, radius_px))
-
-
-static func _all_reachable(pts: Array, level: int) -> bool:
-	for c in pts:
-		if not reachable(c, level): return false
-	return true
-
-
-static func _box(pts: Array) -> Rect2:
-	var box := Rect2(pts[0], Vector2.ZERO)
-	for c in pts: box = box.expand(c)
-	return box
-
-
-static func _moved(pts: Array, by: Vector2) -> Array:
-	return pts.map(func(c): return c + by)
-
-
-## Moved (not squeezed) so every target is wholly on the screen.
-static func _on_screen(pts: Array, half: Vector2, screen: Vector2) -> Array:
-	var box := _box(pts)
-	var shift := Vector2.ZERO
-	if box.position.x - half.x < 0.0: shift.x = half.x - box.position.x
-	elif box.end.x + half.x > screen.x: shift.x = screen.x - half.x - box.end.x
-	if box.position.y - half.y < 0.0: shift.y = half.y - box.position.y
-	elif box.end.y + half.y > screen.y: shift.y = screen.y - half.y - box.end.y
-	return _moved(pts, shift)
-
-
-## The smallest scale (toward any point) that keeps every pair of targets apart.
-static func _tightest(pts: Array, room: Vector2) -> float:
-	var need := 0.0
-	for a in pts.size():
-		for b in range(a + 1, pts.size()):
-			var d: Vector2 = (pts[a] - pts[b]).abs()
-			var sx := room.x / d.x if d.x > 0.5 else INF
-			var sy := room.y / d.y if d.y > 0.5 else INF
-			need = maxf(need, minf(sx, sy))
-	return clampf(need, 0.0, 1.0)
 
 
 ## The smallest tap target (px across) the patient should get, or 0 for no limit.
@@ -233,13 +140,24 @@ static func slow_factor(hit_median_ms: float) -> float:
 	return clampf(hit_median_ms / REF_HIT_MS, 1.0, SLOWEST)
 
 
-## What the profile set for this level, for GameParameter in sessions.csv.
-static func params(level: int) -> Dictionary:
+## Which games use which part of the profile (GameName in sessions.csv).
+const REACH_GAMES := ["OCEAN-RESCUE", "SEED-QUEST", "SHAPE-SPOTS"]
+const SIZE_GAMES := ["MEMORY-MEADOW", "MELODY-STEPS", "FOCUS-FINDER", "QUICK-SUMS", "MARKET-BASKET"]
+const SLOW_GAMES := ["DOSA-MASTER", "OCEAN-RESCUE", "SEED-QUEST"]
+
+
+## What the profile set for this game and level, for GameParameter in sessions.csv: only
+## what the game uses.
+static func params(level: int, game := "") -> Dictionary:
 	var p := current()
 	if p.sources.is_empty(): return {}
-	var out := {"reach_share": share(level) if has_reach() else null,
-		"min_target_mm": snappedf(min_target_px() * Table.mm_per_px(), 0.1),
-		"slow": snappedf(float(p.slow), 0.01), "hand": p.hand, "from": p.sources}
+	var out := {}
+	if game in REACH_GAMES and has_reach(): out.reach_share = share(level)
+	if game in SIZE_GAMES and min_target_px() > 0.0: out.min_target_mm = snappedf(min_target_px() * Table.mm_per_px(), 0.1)
+	if game in SLOW_GAMES: out.slow = snappedf(float(p.slow), 0.01)
+	if out.is_empty(): return {}
+	out.hand = p.hand
+	out.from = p.sources
 	return out
 
 

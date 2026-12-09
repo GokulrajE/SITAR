@@ -1,6 +1,7 @@
 extends Control
 ## Seed Quest: Nova collects golden seeds in a night garden while dodging drones.
 ## Level 3 brings the heavier drone traffic that used to be "Sentinel Dash".
+## One minute per level: seeds keep growing back, and a drone only costs a heart (they refill).
 ## Session state, input, movement and collision rules. Menus come from the shared shell.
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const Shell = preload("res://scripts/common/game_shell.gd")
@@ -21,14 +22,16 @@ var shell: Control
 var level := 0
 var completed_level := false
 var enemy_serial := 0
+## Seeds in one minute for three stars: fewer for a patient who is slow to reach (timed reach).
 func seed_goal() -> int:
-	return [10, 14, 18][level]
+	return maxi(1, roundi([8, 12, 16][level] / Profile.slow()))
+## Times caught by a drone this minute.
+var caught := 0
 var state := "ready"
 var score := 0
 var hearts := 3
 var collected := 0
 var elapsed := 0.0
-var remaining := 60.0
 var invincible := 0.0
 var cooldown := 0.0
 var pulse_time := 0.0
@@ -48,7 +51,7 @@ func _ready() -> void:
 	shell = Shell.new()
 	shell.title = "Seed Quest"
 	shell.levels = ["Scout", "Ranger", "Sentinel"]
-	shell.notes = ["10 seeds", "14 seeds", "18 seeds, more drones"]
+	shell.notes = ["A few drones", "More drones", "Busy drones"]
 	shell.accent = Color("5b4bc4")
 	shell.dim = 0.3
 	add_child(shell)
@@ -59,6 +62,7 @@ func _ready() -> void:
 	shell.stop_pressed.connect(func():
 		state = "ready"
 		prepare())
+	shell.time_up.connect(func(): finish("Time is up!"))
 	prepare()
 
 func clear_actors() -> void:
@@ -88,8 +92,8 @@ func prepare() -> void:
 	score = 0
 	hearts = 3
 	collected = 0
+	caught = 0
 	elapsed = 0
-	remaining = [75.0, 70.0, 65.0][level]
 	invincible = 0
 	cooldown = 0
 	pulse_time = 0
@@ -176,7 +180,6 @@ func _process(delta: float) -> void:
 			finish("Level complete!")
 		return
 	elapsed += delta
-	remaining = maxf(0, remaining - delta)
 	invincible = maxf(0, invincible - delta)
 	var previous_cooldown := cooldown
 	cooldown = maxf(0, cooldown - delta)
@@ -194,7 +197,6 @@ func _process(delta: float) -> void:
 	if spawn_time <= 0:
 		spawn_time = (4.0 if level < 2 else 2.5) - level * 0.55
 		if enemies.size() < (5 if level < 2 else 7) + level * 2: spawn_enemy()
-	if remaining <= 0: finish("Time is up")
 	update_hud()
 
 func ground_point(screen_position: Vector2) -> Variant:
@@ -297,11 +299,6 @@ func check_collisions() -> void:
 			collected += 1
 			add_points(100)
 			%CollectSound.play()
-			if collected >= seed_goal():
-				win_delay = 0.9
-				reset_input()
-				set_animation_active(false)
-				return
 			spawn_crystal()
 	if invincible > 0: return
 	for enemy in enemies:
@@ -311,13 +308,15 @@ func check_collisions() -> void:
 			# Recording: caught by a drone (not a target, so not a miss).
 			Session.game_state("caught by drone", {"hearts_left": hearts - 1})
 			hearts -= 1
+			caught += 1
 			invincible = 1.8
 			play_hit_feedback()
 			%HurtSound.play()
+			# The game goes on for the whole minute: the hearts fill up again.
 			if hearts <= 0:
-				defeat_delay = 1.0
-				reset_input()
-				set_animation_active(false)
+				hearts = 3
+				create_tween().tween_callback(refill_hearts).set_delay(1.0)
+				shell.toast("Fresh hearts. Keep going!")
 			update_hud()
 			break
 
@@ -417,14 +416,15 @@ func finish(message: String) -> void:
 	var config := ConfigFile.new()
 	config.set_value("progress", "best", best)
 	config.save("user://adventure_progress.cfg")
+	completed_level = collected >= seed_goal()
 	var stars := 0
-	if completed_level: stars = 3 if hearts == 3 else (2 if hearts == 2 else 1)
-	# Recording: seeds still in the garden when the round ends without winning are missed.
-	if not completed_level:
-		for crystal in crystals:
-			if is_instance_valid(crystal) and crystal.has_meta("n"):
-				Session.target_missed(int(crystal.get_meta("n")), _on_screen(crystal.position), {"reason": message})
-	shell.finish(stars, message, "%d seeds  •  %d points  •  best %d" % [collected, score, best[key]])
+	if collected > 0: stars = 3 if completed_level else (2 if collected >= seed_goal() * 0.6 else 1)
+	if caught >= 3: stars = mini(stars, 2)
+	# Recording: seeds still in the garden when the minute is over are missed.
+	for crystal in crystals:
+		if is_instance_valid(crystal) and crystal.has_meta("n"):
+			Session.target_missed(int(crystal.get_meta("n")), _on_screen(crystal.position), {"reason": message})
+	shell.finish(stars, message, "%d seeds  •  caught %d  •  %d points  •  best %d" % [collected, caught, score, best[key]])
 	update_hud()
 
 func update_hud() -> void:
@@ -434,7 +434,7 @@ func update_hud() -> void:
 	%NovaPulse.get_node("Charge").visible = hit_time <= 0
 	%HUD.visible = state == "playing"
 	%Score.text = "%04d" % score
-	if shell: shell.set_status("Seeds %d of %d   •   %ds" % [collected, seed_goal(), ceili(remaining)])
+	if shell: shell.set_status("Seeds %d" % collected)
 	%Pulse.disabled = state != "playing" or cooldown > 0 or win_delay > 0 or defeat_delay > 0
 	%PulseCharge.value = (1.0 - cooldown / 3.0) * 100.0
 
@@ -457,6 +457,12 @@ func play_hit_feedback() -> void:
 	var heart := %Lives.get_child(clampi(hearts, 0, 2))
 	heart.get_node("AnimationPlayer").play("lost")
 	heart.get_node("AnimationPlayer").advance(0)
+
+func refill_hearts() -> void:
+	for heart in %Lives.get_children():
+		heart.get_node("AnimationPlayer").stop()
+		heart.get_node("Fill").scale = Vector2.ONE
+		heart.get_node("Fill").modulate = Color.WHITE
 
 func reset_hit_feedback() -> void:
 	player.get_node("HitAnimation").stop()

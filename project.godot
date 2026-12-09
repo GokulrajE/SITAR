@@ -23,6 +23,7 @@ general/text_to_speech=true
 
 TouchGuard="*res://scripts/common/touch_guard.gd"
 Session="*res://scripts/core/session.gd"
+NeuroDash="*res://scripts/core/neuro_dash.gd"
 
 [display]
 

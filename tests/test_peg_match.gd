@@ -293,7 +293,7 @@ func test_game() -> void:
 	for lv in 5:
 		g.level = lv
 		g.start_game()
-		for rnd in g.ROUNDS:
+		for rnd in 6:
 			run_for(g, 0.1)
 			if lv == 3:
 				check(g.state == "show", "memory picture is shown")
@@ -349,6 +349,8 @@ func test_game() -> void:
 			if g.state == "celebrate":
 				while g.state == "celebrate":
 					run_for(g, 0.05)
+		check(g.state != "done", "rounds go on until the minute is over")
+		g.shell.time_up.emit()
 		check(g.state == "done" and g.results.size() == 6, "level %d finishes, is %s" % [lv + 1, g.state])
 		check(g.first_try() == (5 if lv == 4 else 4), "first-try count, level %d = %d" % [lv + 1, g.first_try()])
 		for r in g.results:

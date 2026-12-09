@@ -17,16 +17,17 @@ extends RefCounted
 ## (neighbouring fingers are 22 mm apart and may land together).
 
 ## A second contact this soon after another is a ghost double (ms). Frame: ~17 ms per report.
-const GHOST_GAP_MS := 40.0
+## The three filter values below can be changed in the developer settings (dev_settings.gd).
+static var GHOST_GAP_MS := 40.0
 ## ... and this close to it (mm on the table).
-const GHOST_NEAR_MM := 50.0
+static var GHOST_NEAR_MM := 50.0
 ## Table width the pixel distances are measured against (see PegLibrary.width_mm).
 const TABLE_WIDTH_MM := 920.0
 
 ## Windows sends its mouse copy of a touch within a few ms of the finger
 ## lifting, at the finger's place. A mouse event this soon and this close
 ## to a real touch is a copy; a real mouse used later or elsewhere still works.
-const COPY_WINDOW_MS := 800.0
+static var COPY_WINDOW_MS := 800.0
 const COPY_NEAR_PX := 80.0
 
 ## True once a real (not emulated) touch has arrived.

@@ -7,18 +7,25 @@ extends Control
 ## The game keeps its own art behind this layer and listens to the signals.
 ## Recording (Session): each level played is one "trial", like PLUTO's: begin() opens it,
 ## finish() / End game / leaving close it. The game only reports its targets to Session.
+## Every level played lasts exactly TRIAL_SECONDS of play (paused time does not count), as
+## on PLUTO and MARS: the game keeps giving targets, and when the clock runs out the shell
+## emits time_up and the game shows its result with finish().
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const ICONS := preload("res://assets/images/cognitive/shared/ui_icons_4x4.png")
 const FONT := preload("res://assets/fonts/Nunito-SemiBold.ttf")
 const LAUNCHER := "res://scenes/ui/choose_game.tscn"
 const ICON := {home = 0, pause = 1, sound = 4, muted = 5, star = 7, no_star = 8}
 const INK := Color("1d2b33")
+## The length of one trial: not a minimum, not a maximum.
+const TRIAL_SECONDS := 60.0
 
 signal start_pressed(level: int)
 signal pause_changed(paused: bool)
 ## The player ended a session from the pause screen.
 signal stop_pressed
 signal extra_pressed
+## The trial's minute is over: the game stops and calls finish().
+signal time_up
 
 @export var title := ""
 @export var levels: PackedStringArray = ["Easy", "Medium", "Hard"]
@@ -32,6 +39,13 @@ signal extra_pressed
 @export var toast_y := 900.0
 ## Tests switch this off.
 @export var auto_fullscreen := true
+## Off for a game whose levels are not one-minute trials.
+@export var timed := true
+
+## Play seconds left in this trial.
+var time_left := TRIAL_SECONDS
+## Real time (µs) the clock was last read; 0 = start counting from the next frame.
+var _clock_us := 0
 
 var level := 0
 var state := "start"
@@ -41,6 +55,7 @@ var _pause_box: Control
 var _results: Control
 var _cards: Array[Button] = []
 var _status: Label
+var _clock: Label
 var _toast: Label
 var _toast_tween: Tween
 var _home: Button
@@ -136,7 +151,7 @@ func toast(text: String, good := true) -> void:
 
 ## Ends a session. `stars` 0..3; 0 means the level was not completed.
 func finish(stars: int, headline: String, line: String, next_chapter := Callable(), next_title := "Next level") -> void:
-	Session.end_trial(stars, "finished")
+	Session.end_trial(stars, "time up" if timed and time_left <= 0.0 else "finished")
 	_result_title.text = headline
 	_result_line.text = line
 	for index in 3:
@@ -157,6 +172,7 @@ func pause() -> void:
 
 func resume() -> void:
 	if state != "paused": return
+	_clock_us = Time.get_ticks_usec()       # the paused time is not counted
 	_show("playing")
 	Session.pause_trial(false)
 	pause_changed.emit(false)
@@ -169,8 +185,12 @@ func choose_level(index: int) -> void:
 
 
 func begin() -> void:
+	time_left = TRIAL_SECONDS
+	_clock_us = Time.get_ticks_usec()
+	_show_clock()
 	_show("playing")
-	Session.begin_trial(title, level, levels[level] if level < levels.size() else "")
+	Session.begin_trial(title, level, levels[level] if level < levels.size() else "",
+		{"trial_seconds": TRIAL_SECONDS} if timed else {})
 	if auto_fullscreen and DisplayServer.get_name() != "headless" and get_viewport() == get_window():
 		get_window().mode = Window.MODE_FULLSCREEN
 	start_pressed.emit(level)
@@ -200,6 +220,17 @@ func _build_hud() -> void:
 	_status.add_theme_stylebox_override("normal", _box(Color(1, 1, 1, 0.9), 40))
 	_status.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_status)
+	_clock = Label.new()
+	_clock.name = "Clock"
+	_clock.position = Vector2(1410, 28)
+	_clock.size = Vector2(220, 80)
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_clock.add_theme_font_size_override("font_size", 40)
+	_clock.add_theme_color_override("font_color", INK)
+	_clock.add_theme_stylebox_override("normal", _box(Color(1, 1, 1, 0.9), 40))
+	_clock.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_clock)
 	_toast = Label.new()
 	_toast.position = Vector2(460, toast_y)
 	_toast.size = Vector2(1000, 110)
@@ -337,6 +368,7 @@ func _show(which: String) -> void:
 	_veil.color.a = dim if which == "start" else 0.5
 	_pause.visible = which == "playing"
 	_status.visible = _status.text != "" and which != "start"
+	_clock.visible = timed and which in ["playing", "paused"]
 	if which != "playing": _toast.hide()
 	# Results slide in rather than pop.
 	if which in ["results", "paused"]:
@@ -344,6 +376,39 @@ func _show(which: String) -> void:
 		box.pivot_offset = box.size * 0.5
 		box.scale = Vector2.ONE * 0.9
 		create_tween().tween_property(box, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+# ------------------------------------------------------------------ the minute
+
+## The clock runs on real time (Godot smooths frame times, which drifts by a fraction of a
+## second over a minute). Paused time is not counted.
+func _process(_delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	var step := (now - _clock_us) / 1000000.0 if _clock_us > 0 else 0.0
+	_clock_us = now
+	advance(step)
+
+
+## Counts `seconds` of play off the trial (tests call this to move the clock on).
+func advance(seconds: float) -> void:
+	if not timed or state != "playing" or time_left <= 0.0: return
+	time_left = maxf(0.0, time_left - seconds)
+	_show_clock()
+	if time_left <= 0.0:
+		time_up.emit()
+		# A game that did not answer still gets its trial closed.
+		if state == "playing": finish(1, "Time is up", "")
+
+
+## Stars for a minute's play, by the share done right; 0 when nothing was right.
+static func accuracy_stars(right: int, wrong: int) -> int:
+	if right <= 0: return 0
+	var share := float(right) / float(right + wrong)
+	return 3 if share >= 0.85 else (2 if share >= 0.6 else 1)
+
+
+func _show_clock() -> void:
+	if _clock: _clock.text = "%d:%02d" % [int(ceilf(time_left)) / 60, int(ceilf(time_left)) % 60]
 
 
 # ------------------------------------------------------------------ input

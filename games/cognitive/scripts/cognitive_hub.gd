@@ -3,13 +3,15 @@ extends Control
 ## Each game has its own scene (memory_meadow, melody_steps, focus_finder.tscn)
 ## that sets `game`. Menus, pause and results come from the shared game shell.
 ## All delayed gameplay advances through _process, so pause freezes every phase.
+## Each level lasts one minute (the shell's clock): a cleared meadow is dealt again, a
+## finished tune starts a new one, and objects to find keep coming.
 const Profile = preload("res://scripts/core/profile.gd")
 const Art = preload("res://games/cognitive/scripts/cognitive_art.gd")
 const Tile = preload("res://games/cognitive/scripts/cognitive_tile_2d.gd")
 const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 const Fx = preload("res://games/cognitive/scripts/cognitive_fx.gd")
 const Shell = preload("res://scripts/common/game_shell.gd")
-const LEVEL_NOTES := [["4 pairs, no clock", "6 pairs, 3 minutes", "8 pairs, 2 minutes"],
+const LEVEL_NOTES := [["4 pairs", "6 pairs", "8 pairs"],
 	["4 notes, slow", "6 notes", "8 notes, fast"],
 	["5 objects", "8 objects", "12 look-alikes"]]
 const ACCENTS := [Color("4f8a3c"), Color("2f7fa8"), Color("b8732a")]
@@ -44,7 +46,6 @@ var score := 0
 var attempts := 0
 var correct := 0
 var elapsed := 0.0
-var remaining := 60.0
 var stage := 1
 var phase := ""
 var delay := 0.0
@@ -84,10 +85,6 @@ func melody_goal() -> int:
 	return [4, 6, 8][difficulty]
 
 
-func is_timed() -> bool:
-	return mode == 2 or (mode == 0 and difficulty > 0)
-
-
 func _ready() -> void:
 	var config := ConfigFile.new()
 	if config.load("user://cognitive_progress.cfg") == OK:
@@ -110,6 +107,7 @@ func _ready() -> void:
 	shell.stop_pressed.connect(func():
 		if state in ["playing", "paused"]: finish(false, true)
 		prepare())
+	shell.time_up.connect(func(): finish(correct > 0))
 	prepare()
 
 
@@ -125,8 +123,6 @@ func prepare() -> void:
 	attempts = 0
 	correct = 0
 	elapsed = 0
-	remaining = [90.0, 60.0, 45.0][difficulty]
-	if mode == 0: remaining = [0.0, 180.0, 120.0][difficulty]
 	stage = 1
 	delay = 0.0
 	phase = ""
@@ -179,19 +175,13 @@ func make_board() -> void:
 	target_tile.hide()
 
 
-## The patient profile: cards no smaller than the targets the patient hits reliably (but
-## never overlapping), and the grid inside their reach for this level. No assessment: no change.
+## The patient profile: cards no smaller than the targets the patient hits reliably (target
+## accuracy; never overlapping). The layout itself is the game's: a memory or attention task
+## is not made smaller or more crowded by the patient's reach. No assessment: no change.
 func _fit_to_patient(pitch: Vector2) -> void:
 	if buttons.is_empty(): return
 	var side := minf(maxf(buttons[0].side, Profile.min_target_px()), minf(pitch.x, pitch.y) * 0.98)
-	var centres := []
-	for tile in buttons:
-		tile.side = side
-		centres.append(board.global_position + tile.position)
-	var fit := Profile.fit_sized(centres, Vector2(side, side), difficulty)
-	for index in buttons.size():
-		buttons[index].side = fit.item.x
-		buttons[index].position = fit.centres[index] - board.global_position
+	for tile in buttons: tile.side = side
 
 
 func _tile_side(pitch: Vector2, rows: int) -> float:
@@ -272,11 +262,15 @@ func start_session() -> void:
 		host.rest_with("search", 3.0)
 		next_focus()
 	else:
-		status_label.text = "Find a pair"
 		host.play_once("water")
-		# Recording: each pair to find is a target.
-		for pair in cards.size() / 2: Session.target_shown(pair + 1, Vector2.INF, 0.0, {"pairs": cards.size() / 2})
+		_show_pairs()
 	update_hud()
+
+
+## Recording: each pair to find is a target, numbered on from the boards before.
+func _show_pairs() -> void:
+	status_label.text = "Find a pair"
+	for pair in cards.size() / 2: Session.target_shown(correct + pair + 1, Vector2.INF, 0.0, {"pairs": cards.size() / 2})
 
 
 func toggle_pause() -> void:
@@ -300,11 +294,6 @@ func _process(delta: float) -> void:
 	ambient.advance(delta)
 	fx.advance(delta)
 	elapsed += delta
-	if is_timed():
-		remaining = maxf(0, remaining - delta)
-		if remaining <= 0:
-			finish(false)
-			return
 	if delay > 0:
 		delay -= delta
 		if delay <= 0: advance_phase()
@@ -348,7 +337,10 @@ func _on_flower(index: int) -> void:
 		selected.clear()
 		status_label.text = "Lovely match!"
 		_celebrate("happy")
-		if matched.size() == cards.size(): finish(true)
+		# A cleared meadow is planted again while the minute lasts.
+		if matched.size() == cards.size():
+			phase = "new_meadow"
+			delay = 1.6
 	else:
 		status_label.text = "Try again. Remember these two."
 		host.play_once("encourage")
@@ -370,10 +362,13 @@ func _on_musician(index: int) -> void:
 			score += 100
 			%SuccessSound.play()
 			if stage == melody_goal():
-				finish(true)
-				return
-			stage += 1
-			status_label.text = "Beautiful! One more step."
+				# The whole tune: a new one begins, short again.
+				stage = 1
+				sequence.clear()
+				status_label.text = "A whole tune! Here is a new one."
+			else:
+				stage += 1
+				status_label.text = "Beautiful! One more step."
 			host.play_once("happy")
 			for tile in buttons: tile.be_happy(1.1)
 			fx.burst(buttons[index].global_position + Vector2(0, -80), Fx.NOTES + Fx.STARS)
@@ -396,9 +391,6 @@ func _on_disc(index: int) -> void:
 		buttons[index].highlight(true)
 		fx.burst(buttons[index].global_position, Fx.LEAVES + Fx.STARS)
 		_celebrate("found")
-		if correct >= focus_goal():
-			finish(true)
-			return
 		phase = "next_focus"
 		delay = 0.6
 	else:
@@ -407,7 +399,6 @@ func _on_disc(index: int) -> void:
 		buttons[index].shake()
 		host.play_once("encourage")
 		host.then_rest_with("search", 2.0)
-		if difficulty == 2: remaining = maxf(0, remaining - 3.0)
 
 
 ## Two different celebrations take turns.
@@ -440,6 +431,10 @@ func advance_phase() -> void:
 			selected.clear()
 			status_label.text = "Find a pair"
 			phase = ""
+		"new_meadow":
+			phase = ""
+			make_board()
+			_show_pairs()
 		"next_sequence": next_sequence()
 		"repeat_sequence": begin_playback()
 		"flash":
@@ -506,7 +501,7 @@ func _choose_focus_icons(count: int) -> Array:
 
 
 func stars() -> int:
-	if not completed_level: return 0
+	if correct == 0: return 0
 	if mode == 0:
 		# Turning over flowers takes luck as well as memory, so this is generous.
 		var tries := float(attempts) / maxi(1, correct)
@@ -518,7 +513,6 @@ func stars() -> int:
 func update_hud() -> void:
 	if shell and state in ["playing", "paused"]:
 		var parts := [status_label.text if status_label.text != "" else NAMES[mode]]
-		if is_timed(): parts.append("%d s" % ceili(remaining))
 		parts.append("%d points" % score)
 		shell.set_status("   •   ".join(parts))
 	%HUD.visible = state in ["playing", "paused"]
@@ -531,8 +525,8 @@ func update_hud() -> void:
 		%Steps.show_steps(sequence.size(), playback + int(phase == "unflash") if watching else sequence_index)
 	match mode:
 		0: progress.value = 100.0 * matched.size() / maxi(1, cards.size())
-		1: progress.value = 100.0 if completed_level else 100.0 * (stage - 1) / melody_goal()
-		2: progress.value = 100.0 * correct / focus_goal()
+		1: progress.value = 100.0 * (stage - 1) / melody_goal()
+		2: progress.value = 100.0 * (correct % focus_goal()) / focus_goal()
 	for index in buttons.size():
 		buttons[index].disabled = state != "playing" or phase != "" or index in matched
 
@@ -552,7 +546,7 @@ func finish(completed: bool, quiet := false) -> void:
 		fx.confetti()
 	else:
 		host.rest_with("encourage", 4.0)
-	var headline := "Level %d complete!" % (difficulty + 1) if completed else ("Time is up" if is_timed() and remaining <= 0 else "Well practised")
+	var headline := "Time is up!" if completed else "Well practised"
 	shell.finish(stars(), headline, "%d points  •  %d right in %d tries  •  best %d" % [score, correct, attempts, best[key]])
 
 
