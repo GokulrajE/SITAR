@@ -118,6 +118,62 @@ static func stepper_value(row: HBoxContainer) -> float:
 	return float(row.get_meta("value"))
 
 
+const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+## A date as day, month and year, each with big minus / plus buttons. `iso` is
+## "YYYY-MM-DD" ("" = today). Read it with date_value(row).
+static func date_picker(iso: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	var d := Time.get_date_dict_from_system()
+	var parts := iso.split("-")
+	if parts.size() == 3 and parts[0].is_valid_int() and parts[1].is_valid_int() and parts[2].is_valid_int():
+		d = {"year": parts[0].to_int(), "month": clampi(parts[1].to_int(), 1, 12), "day": parts[2].to_int()}
+	d.day = clampi(d.day, 1, _days_in(d.year, d.month))
+	row.set_meta("date", {"year": d.year, "month": d.month, "day": d.day})
+	var shown := {}
+	var refresh := func():
+		var v: Dictionary = row.get_meta("date")
+		shown.day.text = str(v.day)
+		shown.month.text = MONTHS[v.month - 1]
+		shown.year.text = str(v.year)
+	var change := func(unit: String, by: int):
+		var v: Dictionary = row.get_meta("date")
+		match unit:
+			"day": v.day = wrapi(v.day - 1 + by, 0, _days_in(v.year, v.month)) + 1
+			"month": v.month = wrapi(v.month - 1 + by, 0, 12) + 1
+			"year": v.year = clampi(v.year + by, 2020, 2045)
+		v.day = mini(v.day, _days_in(v.year, v.month))
+		row.set_meta("date", v)
+		refresh.call()
+	for unit in ["day", "month", "year"]:
+		var part := HBoxContainer.new()
+		part.add_theme_constant_override("separation", 4)
+		var l := label("", 30)
+		l.custom_minimum_size = Vector2(96 if unit == "year" else 72, 72)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		shown[unit] = l
+		part.add_child(button("−", change.bind(unit, -1), 64, 72, 34))
+		part.add_child(l)
+		part.add_child(button("+", change.bind(unit, 1), 64, 72, 34))
+		row.add_child(part)
+	refresh.call()
+	return row
+
+
+## The picked date as "YYYY-MM-DD".
+static func date_value(row: HBoxContainer) -> String:
+	var v: Dictionary = row.get_meta("date")
+	return "%04d-%02d-%02d" % [v.year, v.month, v.day]
+
+
+static func _days_in(year: int, month: int) -> int:
+	if month == 2: return 29 if (year % 4 == 0 and year % 100 != 0) or year % 400 == 0 else 28
+	return 30 if month in [4, 6, 9, 11] else 31
+
+
 ## --------------------------------------------------------------- cards, icons, motion
 
 const ICON_SHEET := "res://assets/images/launcher/ui_icons_3x3.png"

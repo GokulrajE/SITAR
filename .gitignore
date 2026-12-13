@@ -40,3 +40,7 @@ assets/images/dosa_wide_rim_fire_png.zip
 # tools/build_journey_assets.py
 art_source/
 __pycache__/
+
+# Neuro gym art: raw Codex outputs and intermediates (finished art is in neuro_gym/images)
+docs/images/neuro_gym/raw/
+docs/images/neuro_gym/new/

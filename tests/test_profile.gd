@@ -9,6 +9,7 @@ const Store = preload("res://scripts/core/store.gd")
 const Patients = preload("res://scripts/core/patient_store.gd")
 const Table = preload("res://scripts/core/table.gd")
 const Profile = preload("res://scripts/core/profile.gd")
+const DevSettings = preload("res://scripts/core/dev_settings.gd")
 var session: Node
 var failed := false
 
@@ -124,7 +125,7 @@ func run() -> void:
 	check(Profile.slow_factor(400) == 1.0 and Profile.slow_factor(9000) == 2.0 and Profile.slow_factor(0) == 1.0, "slow factor between 1 and 2")
 	# Each game records only what it uses.
 	var p_sums := Profile.params(1, "QUICK-SUMS")
-	check(p_sums.get("min_target_mm") == 40.0 and not p_sums.has("reach_share") and not p_sums.has("slow"), "number game: target size only %s" % p_sums)
+	check(p_sums.get("min_target_mm") == 40.0 and p_sums.get("reach_share") == 0.8 and p_sums.get("reach_near") == 0.4 and not p_sums.has("slow"), "number game: target size and 40-80%% of the reach %s" % p_sums)
 	var p_ocean := Profile.params(1, "OCEAN-RESCUE")
 	check(p_ocean.get("reach_share") == 0.75 and p_ocean.get("slow") == 1.5 and not p_ocean.has("min_target_mm"), "movement game: reach and slowing %s" % p_ocean)
 	var p_dosa := Profile.params(1, "DOSA-MASTER")
@@ -133,17 +134,109 @@ func run() -> void:
 	check(Profile.params(1, "LISTEN-DISCOVER").is_empty() and Profile.params(1).is_empty(), "perception game: nothing")
 	check(p_ocean.get("from", {}).size() == 3 and Profile.touch_mode() == "finger", "params name the assessments")
 
-	# Memory, attention, perception and number games: the layout is the game's, whatever
-	# the reach (this patient's is small); only too-small targets grow.
+	# Perception games: the layout is the game's, whatever the reach (this patient's is
+	# small); only too-small targets grow.
 	var smallest := Profile.min_target_px()
-	for game in [["res://games/numbers/scenes/quick_sums.tscn", 0], ["res://games/cognitive/scenes/memory_meadow.tscn", 0],
-			["res://games/cognitive/scenes/focus_finder.tscn", 2], ["res://games/sensory/scenes/sounds.tscn", 0]]:
+	for game in [["res://games/sensory/scenes/sounds.tscn", 0]]:
 		Profile.enabled = false
 		var plain := await layout_of(game[0], game[1])
 		Profile.enabled = true
 		var fitted := await layout_of(game[0], game[1])
 		check(plain.centres == fitted.centres, "%s: layout unchanged by the reach %s / %s" % [game[0].get_file(), plain.centres, fitted.centres])
 		check(fitted.size >= minf(smallest, plain.size + 999.0) - 0.5 and fitted.size >= plain.size - 0.5, "%s: targets no smaller (%s, was %s)" % [game[0].get_file(), fitted.size, plain.size])
+	# Number games: the answers are bubbles at 40-80% of the reach (every level), apart,
+	# off the question, and the right answer comes from every side over a game.
+	for game in [["res://games/numbers/scenes/quick_sums.tscn", 0], ["res://games/numbers/scenes/quick_sums.tscn", 2],
+			["res://games/numbers/scenes/market_basket.tscn", 1], ["res://games/numbers/scenes/market_basket.tscn", 2]]:
+		var scene := await open(game[0])
+		var gs := find_shell(scene)
+		gs.choose_level(game[1])
+		gs.begin()
+		await frames(2)
+		var sectors := {}
+		for q in 15:
+			if q > 0: scene.next_question()
+			var shown: Array = scene._buttons.filter(func(b): return b.visible)
+			var centres: Array = shown.map(func(b): return b.position + b.size * 0.5)
+			var name_ := "%s %d" % [game[0].get_file(), game[1]]
+			check(shown.size() == (3 if game[1] == 0 else 4) and shown.all(func(b): return b.get_meta("bubble", false)), "%s: answers are bubbles" % name_)
+			for c in centres:
+				var v: Vector2 = (c - home) * mm
+				var share: float = v.length() / Profile.reach_toward(rad_to_deg(atan2(-v.y, v.x)))
+				check(share <= 0.801 and share >= 0.199, "%s: answer at %.2f of the reach" % [name_, share])
+			check(shown.all(func(b): return b.size.x >= maxf(smallest, Profile.BUBBLE_MM / mm) - 0.5), "%s: bubbles big enough" % name_)
+			for i in centres.size():
+				for j in range(i + 1, centres.size()):
+					check(centres[i].distance_to(centres[j]) >= shown[0].size.x, "%s: bubbles apart" % name_)
+			for rect in scene._keep_clear():
+				check(shown.all(func(b): var c: Vector2 = b.position + b.size * 0.5; return c.clamp(rect.position, rect.end).distance_to(c) >= b.size.x * 0.5), "%s: question not covered" % name_)
+			for b in shown:
+				if int(b.get_meta("value")) == scene.answer:
+					var v: Vector2 = (b.position + b.size * 0.5 - home) * mm
+					sectors[int(rad_to_deg(atan2(-v.y, v.x)) / 36.0)] = true
+		check(sectors.size() >= 4, "%s %d: right answers from every side %s" % [game[0].get_file(), game[1], sectors.keys()])
+
+	# Floating bubbles: never more than FLOAT_MM from their place, so still inside 40-80%
+	# of the reach (near limit as placed), apart and off the question; paused, they stop;
+	# the developer setting turns floating off.
+	var sums := await open("res://games/numbers/scenes/quick_sums.tscn")
+	var sums_shell := find_shell(sums)
+	sums_shell.choose_level(2)
+	sums_shell.begin()
+	await frames(2)
+	check(sums.floating, "bubbles float by default")
+	for q in 6:
+		if q > 0: sums.next_question()
+		var start: Array = sums._buttons.filter(func(b): return b.visible).map(func(b): return b.position)
+		var moved := false
+		for step in 60:
+			if sums._still: break
+			sums.drift(0.25)
+			var shown: Array = sums._buttons.filter(func(b): return b.visible)
+			for i in shown.size():
+				var c: Vector2 = shown[i].position + shown[i].size * 0.5
+				check(c.distance_to(sums._rest[i]) * mm <= Profile.FLOAT_MM + 0.01, "float: near its place")
+				var v: Vector2 = (c - home) * mm
+				check(v.length() / Profile.reach_toward(rad_to_deg(atan2(-v.y, v.x))) <= 0.801, "float: inside 80% of the reach")
+				for j in range(i + 1, shown.size()):
+					check(c.distance_to(shown[j].position + shown[j].size * 0.5) >= shown[0].size.x, "float: bubbles apart")
+				for rect in sums._keep_clear():
+					check(c.clamp(rect.position, rect.end).distance_to(c) >= shown[i].size.x * 0.5, "float: question not covered")
+			if shown[0].position != start[0]: moved = true
+		check(moved or sums._still, "the bubbles move")
+	var still: Vector2 = sums._buttons[0].position
+	sums_shell.pause()
+	sums._process(1.0)
+	check(sums._buttons[0].position == still, "paused: the bubbles stop")
+	sums_shell.resume()
+	DevSettings.save({"bubble_float": false})
+	sums = await open("res://games/numbers/scenes/quick_sums.tscn")
+	sums_shell = find_shell(sums)
+	sums_shell.begin()
+	await frames(2)
+	still = sums._buttons[0].position
+	sums._process(1.0)
+	check(not sums.floating and sums._buttons[0].position == still, "setting off: bubbles stay still")
+	DevSettings.save({"bubble_float": true})
+
+	# Cognitive games: every card inside 80% of the reach, no smaller than the target size;
+	# Memory Meadow's levels open with the reach ahead (300 mm: 8 and 12 cards, not 16).
+	check(Profile.params(1, "MEMORY-MEADOW").get("reach_share") == 0.8, "cognitive: 80% of the reach recorded")
+	for game in [["res://games/cognitive/scenes/memory_meadow.tscn", 0], ["res://games/cognitive/scenes/memory_meadow.tscn", 1],
+			["res://games/cognitive/scenes/melody_steps.tscn", 0], ["res://games/cognitive/scenes/focus_finder.tscn", 1]]:
+		var fitted := await layout_of(game[0], game[1])
+		check(fitted.centres.size() > 0 and fitted.centres.all(func(c): return Profile.cog_reachable(c)), "%s %d: cards inside reach %s" % [game[0].get_file(), game[1], fitted.centres])
+		check(fitted.size >= smallest - 0.5 and fitted.size * mm >= Profile.COG_MIN_CARD_MM - 0.5, "%s %d: cards no smaller (%s)" % [game[0].get_file(), game[1], fitted.size])
+	var meadow := await open("res://games/cognitive/scenes/memory_meadow.tscn")
+	var meadow_shell := find_shell(meadow)
+	check(meadow_shell.locked == [false, false, true], "300 mm ahead: Memory Meadow 8 and 12 cards %s" % [meadow_shell.locked])
+	meadow_shell.choose_level(2)
+	check(meadow_shell.level == 1 and meadow_shell._cards[2].disabled, "a locked level cannot be chosen")
+	check(Profile.cog_level_block("MEMORY-MEADOW", 2, true) == "reach" and Profile.cog_level_block("FOCUS-FINDER", 2, true) == "", "bands are Memory Meadow's; other games: does the board fit")
+	Profile.enabled = false
+	meadow = await open("res://games/cognitive/scenes/memory_meadow.tscn")
+	check(find_shell(meadow).locked == [false, false, false], "no profile: every level open")
+	Profile.enabled = true
 	var patterns := await open("res://games/sensory/scenes/patterns.tscn")
 	var shell := find_shell(patterns)
 	shell.choose_level(0)
@@ -178,9 +271,23 @@ func run() -> void:
 	var rows := Store.read_csv("data/R001/sessions/sessions.csv")
 	var by_game := {}
 	for r in rows: by_game[r.GameName] = str(r.get("GameParameter", ""))
-	check(by_game.get("QUICK-SUMS", "").contains("min_target_mm") and not by_game.get("QUICK-SUMS", "").contains("reach_share"), "sessions.csv: Quick Sums records the target size %s" % by_game.get("QUICK-SUMS", ""))
+	check(by_game.get("QUICK-SUMS", "").contains("min_target_mm") and by_game.get("QUICK-SUMS", "").contains("reach_near"), "sessions.csv: Quick Sums records the target size and the reach %s" % by_game.get("QUICK-SUMS", ""))
 	check(by_game.get("OCEAN-RESCUE", "").contains("reach_share"), "sessions.csv: Ocean Rescue records the reach share")
 	check(rows[-1].get("TouchMode", "") == "finger", "sessions.csv: touch mode")
+
+	# 450 mm all round: every Memory Meadow level, 16 cards inside reach.
+	meadow = await open("res://games/cognitive/scenes/memory_meadow.tscn")
+	check(find_shell(meadow).locked == [false, false, false], "450 mm: all levels open %s" % [find_shell(meadow).locked])
+	var sixteen := await layout_of("res://games/cognitive/scenes/memory_meadow.tscn", 2)
+	check(sixteen.centres.size() == 16 and sixteen.centres.all(func(c): return Profile.cog_reachable(c)), "450 mm: 16 cards inside reach")
+	# Under 200 mm ahead: no cognitive board by arm; the start screen says so.
+	var short_row := {"kind": "reach_map", "saved": "2026-12-01T13:00:00", "touch_mode": "finger", "home_x_mm": "460", "home_y_mm": "450"}
+	for deg in Profile.DIRECTIONS: short_row["arm_only_%d" % int(deg)] = "180"
+	Patients.add_assessment("R001", "reach_map", short_row.keys(), short_row)
+	for path in ["memory_meadow", "melody_steps", "focus_finder"]:
+		var game := await open("res://games/cognitive/scenes/%s.tscn" % path)
+		var gs := find_shell(game)
+		check(gs.locked == [true, true, true] and gs._start_button.disabled and gs._locked_line.visible, "%s: under 200 mm all locked" % path)
 
 	# A newer reach check in whole-hand mode.
 	var hand_row := {"kind": "reach_map", "saved": "2026-12-02T10:00:00", "touch_mode": "hand", "home_x_mm": "460", "home_y_mm": "450", "arm_only_90": "300"}
@@ -193,5 +300,5 @@ func run() -> void:
 
 	session.end()
 	Store.wipe()
-	print("FAIL: profile" if failed else "PASS: profile (reach, target size, hand mode, timed reach) and which games use them")
+	print("FAIL: profile" if failed else "PASS: profile (reach, target size, hand mode, timed reach, cognitive boards and locks) and which games use them")
 	quit(1 if failed else 0)

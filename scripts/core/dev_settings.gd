@@ -8,6 +8,7 @@ extends RefCounted
 ##   client_id                this laptop; "" = the computer's name
 ##   ghost_gap_ms, ghost_near_mm, copy_window_ms, confirm_ms   the IR frame touch filter
 ##   debug_readout            a small line at the bottom: agent, server, patient, last upload
+##   bubble_float             number games: answer bubbles float gently (on) or stay still
 ##   agent_script, sender_script, patients_file   where agent.py, sender.py and patients.json are
 ##                            patients_file "" = one per device: C:/NeuroDash/<device_id>/patients.json,
 ##                            so SITAR never overwrites the list of PLUTO or MARS on the same laptop
@@ -28,6 +29,7 @@ const DEFAULTS := {
 	"copy_window_ms": 800.0,
 	"confirm_ms": 35.0,
 	"debug_readout": false,
+	"bubble_float": true,
 	"agent_script": "C:/agent.py",
 	"sender_script": "C:/sender.py",
 	"patients_file": "",
@@ -95,7 +97,7 @@ static func save(changes: Dictionary) -> Array:
 		var v: Variant = changes[key]
 		if key in INTS: v = int(str(v).to_int())
 		elif key in FLOATS: v = float(str(v).to_float())
-		elif key == "debug_readout": v = bool(v)
+		elif key in ["debug_readout", "bubble_float"]: v = bool(v)
 		else: v = str(v).strip_edges()
 		if key in PATHS: v = str(v).replace("\\", "/")
 		if _values.get(key) != v:
@@ -159,6 +161,6 @@ static func _ensure() -> void:
 				var v: Variant = data[key]
 				if key in INTS: v = int(v)
 				elif key in FLOATS: v = float(v)
-				elif key == "debug_readout": v = bool(v)
+				elif key in ["debug_readout", "bubble_float"]: v = bool(v)
 				else: v = str(v)
 				_values[key] = v

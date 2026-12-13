@@ -8,6 +8,14 @@ extends RefCounted
 const DIRECTIONS := [0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0]
 ## Test order: straight ahead first, then alternating outwards.
 const ORDER := [90.0, 60.0, 120.0, 30.0, 150.0, 0.0, 180.0]
+## The home spot is fixed (decided Dec 10, 2026): in the middle of the table, this far from
+## the patient's edge (mm), the same in every assessment, so every result is measured from
+## the same place. The patient sits centred in front of it.
+const HOME_EDGE_MM := 90.0
+
+
+static func fixed_home(screen_mm: Vector2) -> Vector2:
+	return Vector2(screen_mm.x * 0.5, screen_mm.y - HOME_EDGE_MM)
 
 
 static func direction(deg: float) -> Vector2:

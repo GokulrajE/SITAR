@@ -48,13 +48,15 @@ func run() -> void:
 
 
 func test_logic() -> void:
-	assert(PL.keys().size() == 7 and PL.keys()[0] == PL.START and PL.keys()[1] == PL.PRACTICE)
-	assert(PL.deg_of("150_50") == 150.0 and is_equal_approx(PL.share_of("150_50"), 0.5))
+	assert(PL.keys().size() == 9 and PL.keys()[0] == PL.START and PL.keys()[1] == PL.PRACTICE)
+	# One target in each of the 7 directions, all at 70%, in the reach check's order.
+	assert(PL.TARGETS.map(func(k): return PL.deg_of(k)) == Logic.ORDER)
+	assert(PL.TARGETS.all(func(k): return is_equal_approx(PL.share_of(k), 0.7)))
 	var d := PL.from_reach({90.0: 400.0, 120.0: 300.0, 30.0: 200.0, 150.0: 0.0, 60.0: 400.0})
-	assert(d[PL.START] == 180.0 and d["90_75"] == 300.0 and d["120_35"] == 105.0 and d["150_50"] == null)
+	assert(d[PL.START] == 160.0 and d["90_70"] == 280.0 and d["120_70"] == 210.0 and d["30_70"] == 140.0 and d["150_70"] == null)
 	assert(PL.fit(105.0, 400.0) == 110.0, "clear of the white circle")
 	assert(PL.fit(300.0, 400.0) == 300.0 and PL.fit(380.0, 400.0) == null, "the whole board on the screen")
-	print("PASS: pick and place logic (spots around the reach, clearance, on screen)")
+	print("PASS: pick and place logic (7 directions at 70%, clearance, on screen)")
 	passed += 1
 
 
@@ -170,7 +172,8 @@ func test_run() -> void:
 	record_boards(scene)
 	scene._build_intro()
 	assert(not scene.plan.has("blocked"))
-	assert(scene.dist_of(PL.START) == 180.0 and scene.dist_of("90_75") == 300.0 and scene.dist_of("120_35") == 140.0)
+	assert(scene.dist_of(PL.START) == 160.0 and scene.dist_of("90_70") == 280.0 and scene.dist_of("0_70") == 280.0)
+	assert(scene.home_mm.is_equal_approx(Logic.fixed_home(scene.screen_mm())), "the home spot is fixed in the middle")
 	assert(scene.targets() == PL.TARGETS, "every target fits")
 	# Finger or hand: the touch mode is for the hand that rests on the white circle.
 	scene._build_touch_mode()
@@ -262,7 +265,7 @@ func test_run() -> void:
 	assert(scene.phase == "last_check")
 	scene.finish()
 	var rec: Dictionary = scene.record
-	assert(rec.placed == 5 and rec.on_target == 4 and rec.slides == 1 and rec.false_starts == 1, "%s" % [rec])
+	assert(rec.placed == 7 and rec.on_target == 6 and rec.slides == 1 and rec.false_starts == 1, "%s" % [rec])
 	assert(absf(rec.carry_median_ms - 500.0) < 25.0 and absf(rec.reach_median_ms - 400.0) < 25.0)
 	assert(rec.targets.all(func(x): return x.change == ""), "the first time: nothing to compare")
 	# A tap on a target: its details; again: closed.
@@ -276,7 +279,8 @@ func test_run() -> void:
 	assert(scene._picked == "")
 	scene.save_results()
 	var saved := Patients.last_assessment("P004", "pick_place")
-	assert(int(saved.placed) == 5 and float(saved["dist_" + PL.START]) == 180.0 and saved.board_object == b_obj)
+	assert(int(saved.placed) == 7 and float(saved["dist_" + PL.START]) == 160.0 and saved.board_object == b_obj)
+	assert(saved.layout == PL.LAYOUT, "the layout is saved with the result")
 	assert(str(saved.get("place_" + PL.TARGETS[0], "")) != "" and str(saved.get("reach_median_ms", "")) != "")
 	var rows := Store.read_csv(scene.saved_path.get_base_dir().path_join("tries").path_join(saved.file))
 	assert(Store.exists(Patients.folder("P004").path_join("rawdata").path_join(saved.raw_file)), "raw data of the assessment")
@@ -290,8 +294,13 @@ func test_kept_next_time() -> void:
 	session.start("P004")
 	var scene = await open()
 	assert(scene.plan.source.begins_with("pick and place"), "the same spots next time")
+	# A result of the older 5-spot layout (no "layout"): neither copied nor compared.
+	var old := {"kind": "pick_place", "saved": "2099-01-01T10:00:00", "dist_90_45": "180", "place_median_ms": "1500"}
+	Patients.add_assessment("P004", "pick_place", old.keys(), old)
+	scene = await open()
+	assert(scene.plan.source.begins_with("reach map") and scene._previous().is_empty(), "older layout: set again from the reach check")
 	session.end()
-	print("PASS: pick and place keeps the same spots")
+	print("PASS: pick and place keeps the same spots; an older layout starts again")
 	passed += 1
 
 

@@ -1,6 +1,7 @@
 extends Button
 ## Launcher home tile: a soft 3D icon, the skill name and how many games it has.
-## Tapping it shows that skill's games.
+## Tapping it shows that skill's games. A locked tile (locked_note set) is dimmed, cannot be
+## tapped and shows the note in place of the game count.
 
 const ICONS_3D := "res://assets/images/launcher/home_icons_3x2.png"
 const ICONS := preload("res://assets/images/cognitive/shared/ui_icons_4x4.png")
@@ -20,6 +21,12 @@ const RADIUS := 28
 @export var glyph := ""
 @export var picture: Texture2D
 @export var count := 3
+## Why the skill is closed (for example "After the reach check"); "" = open.
+@export var locked_note := "":
+	set(v):
+		locked_note = v
+		disabled = v != ""
+		queue_redraw()
 var _hover := 0.0
 var _press := 0.0
 var _appear := 1.0
@@ -75,6 +82,7 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	# A gentle press: the tile sinks a touch towards its centre.
 	var squeeze := 1.0 - 0.03 * _press
+	self_modulate = Color(1, 1, 1, 0.45) if locked_note != "" else Color.WHITE
 	draw_set_transform(size * 0.5 * (1.0 - squeeze), 0.0, Vector2.ONE * squeeze)
 	_box.bg_color = SURFACE.lerp(SURFACE_HOVER, _hover).lerp(SURFACE_DOWN, _press)
 	_box.border_color = Color(1, 1, 1, 0.08).lerp(Color(ACCENT, 0.8), _hover)
@@ -98,7 +106,10 @@ func _draw() -> void:
 	# Name and game count below.
 	var text_y := top + side + 56.0
 	draw_string(font, Vector2(0, text_y), heading, HORIZONTAL_ALIGNMENT_CENTER, size.x, 42, INK)
-	draw_string(font, Vector2(0, text_y + 44), "%d games  ›" % count, HORIZONTAL_ALIGNMENT_CENTER, size.x, 28, MUTED.lerp(ACCENT, _hover))
+	if locked_note != "":
+		draw_string(font, Vector2(0, text_y + 44), locked_note, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, MUTED)
+	else:
+		draw_string(font, Vector2(0, text_y + 44), "%d games  ›" % count, HORIZONTAL_ALIGNMENT_CENTER, size.x, 28, MUTED.lerp(ACCENT, _hover))
 	draw_set_transform(Vector2.ZERO)
 
 

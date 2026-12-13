@@ -143,7 +143,7 @@ func numbers() -> void:
 
 func dosa() -> void:
 	var game = await open("res://games/dosa/scenes/dosa_game.tscn")
-	for player in [game._bgm, game._ambience]: player.volume_db = -80
+	game._bgm.volume_db = -80
 	game.shell.choose_level(0)
 	game.shell.begin()
 	assert(game._state == game.GameState.PLAYING)

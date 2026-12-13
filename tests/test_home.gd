@@ -89,17 +89,22 @@ func test_register_and_login() -> void:
 	home.id_field.text = "p001"
 	home.id_field.text_changed.emit(home.id_field.text)
 	home.confirm_id()
-	# Step 2: affected arm, sex and consent must be chosen.
+	# Step 2: affected side and gender must be chosen; the end date cannot be before the start.
 	assert(home.state == "form" and home._new_id == "P001")
 	home.save_form()
 	assert(home.state == "form" and Patients.patients().is_empty(), "missing fields are asked for")
 	pick(home._form.affected_arm, "Right")
-	pick(home._form.sex, "Female")
-	pick(home._form.consent, "Written consent recorded")
+	pick(home._form.gender, "Female")
+	home._form.therapy_start.set_meta("date", {"year": 2026, "month": 12, "day": 10})
+	home._form.therapy_end.set_meta("date", {"year": 2026, "month": 12, "day": 1})
+	home.save_form()
+	assert(home.state == "form" and Patients.patients().is_empty(), "end before start is refused")
+	home._form.therapy_end.set_meta("date", {"year": 2027, "month": 1, "day": 7})
 	home.save_form()
 	assert(home.state == "patients" and Patients.patients().size() == 1, "back to the tiles after registering")
 	var p := Patients.load_patient("P001")
-	assert(p.affected_arm == "right" and not p.has("arm_length_right_mm") and p.consent == "yes" and not p.has("name"))
+	assert(p.affected_arm == "right" and p.gender == "female" and p.therapy_start == "2026-12-10" and p.therapy_end == "2027-01-07")
+	assert(not p.has("arm_length_right_mm") and not p.has("name") and not p.has("consent"))
 	# The same ID cannot be registered twice. Back from step 1 goes back without saving.
 	home.start_new()
 	home.id_field.text = "P001"
@@ -108,12 +113,42 @@ func test_register_and_login() -> void:
 	assert(home.state == "new_id" and home._id_hint.text.contains("already registered"))
 	home.go_back()
 	assert(home.state == "patients" and Patients.patients().size() == 1)
-	# A new patient taps their tile: Assessments comes first.
+	# The power button (patients screen only) asks first; Stay keeps SITAR open.
+	assert(home._power.visible)
+	home.ask_quit()
+	assert(is_instance_valid(home._quit_layer) and home._quit_layer.find_children("*", "Button", true, false).size() == 2)
+	home.cancel_quit()
+	await process_frame
+	assert(home._quit_layer == null)
+	# A new patient taps their tile: the menu, with Assessments as the first step and the
+	# thinking games open; Movement and Pegboard wait for the reach check.
 	home.choose_patient("P001")
 	await settle()
 	assert(session.recording() and session.patient_code() == "P001")
-	assert(current_scene.scene_file_path.ends_with("assessments.tscn"), "no assessment yet: Assessments first")
-	print("PASS: register on Home, log in by tile, new patient goes to Assessments")
+	assert(current_scene == home and home.state == "menu", "no assessment yet: the menu")
+	assert(not home._power.visible, "no power button while a patient is in")
+	var cards: Array = home._page.find_children("*", "Button", true, false).filter(func(b): return b.custom_minimum_size == Vector2(880, 600)).slice(-2)
+	assert(cards.size() == 2 and not cards[0].disabled and not cards[1].disabled, "Play games is open before the first reach check")
+	home.open_games()
+	await settle()
+	var library = current_scene
+	assert(library.gate() == "")
+	for skill in ["Attention", "Memory", "Perception", "Numbers"]:
+		var tile = library.get_node("%" + skill + "Tile")
+		assert(tile.visible and not tile.disabled and tile.locked_note == "", skill + " is open without a reach check")
+	for skill in ["Movement", "Pegboard"]:
+		var tile = library.get_node("%" + skill + "Tile")
+		assert(tile.visible and tile.disabled and tile.locked_note != "", skill + " waits for the reach check")
+	library.show_group(1)
+	assert(library.get_node("%Shelf").visible, "Memory's games open")
+	library._back()
+	library._back()
+	await settle()
+	assert(current_scene.scene_file_path == HOME and current_scene.state == "menu")
+	current_scene.open_assessments()
+	await settle()
+	assert(current_scene.scene_file_path.ends_with("assessments.tscn"))
+	print("PASS: register on Home, log in by tile, new patient: thinking games open, Movement and Pegboard wait")
 	passed += 1
 
 
@@ -130,14 +165,13 @@ func test_menu_and_scenes() -> void:
 	rm._leave()
 	await settle()
 	assert(current_scene.scene_file_path.ends_with("assessments.tscn"))
-	# Back from Assessments: the patient's menu on Home. Games are closed until the reach check.
+	# Back from Assessments: the patient's menu on Home.
 	current_scene.go_back()
 	await settle()
 	var home = current_scene
-	assert(home.state == "menu" and home._back.visible)
-	var cards: Array = home._page.find_children("*", "Button", true, false).filter(func(b): return b.custom_minimum_size == Vector2(880, 600)).slice(-2)
-	assert(cards.size() == 2 and cards[0].disabled and not cards[1].disabled, "Play games is closed before the first reach check")
-	# With an assessment, Play games opens Choose game.
+	assert(home.state == "menu" and not home._back.visible, "the patient's menu goes back with Done only")
+	var cards: Array
+	# With an assessment, Play games opens Choose game with every skill.
 	var now := Store.now_iso()
 	Store.write_csv(Patients.assessment_file("P001", "reach_map"), ["saved", "kind"], [{"saved": now, "kind": "reach_map"}])
 	home.show_state("menu")
@@ -147,7 +181,7 @@ func test_menu_and_scenes() -> void:
 	await settle()
 	var library = current_scene
 	assert(library.scene_file_path.ends_with("choose_game.tscn") and library.gate() == "")
-	assert(library.get_node("%MovementTile").visible and library.get_node("%BackArrow").visible)
+	assert(library.get_node("%MovementTile").visible and not library.get_node("%MovementTile").disabled and library.get_node("%BackArrow").visible)
 	assert(not library.has_node("%PatientButton"), "session buttons are on Home only")
 	# Back arrow: from a skill's games to the skill cards, then to the menu on Home.
 	library.show_group(0)

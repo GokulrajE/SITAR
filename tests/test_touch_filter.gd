@@ -96,8 +96,28 @@ func run() -> void:
 	assert(TouchButtons.is_noise(copy), "mouse copy dropped after a real touch")
 	# Asking twice about the same event gives the same answer.
 	assert(not TouchButtons.is_noise(touch), "same event, same answer")
+	# A therapist's mouse on the table: a click elsewhere, or later, still counts, also as the
+	# touch Godot makes from it; the touch made from a copy does not.
+	var emulated_copy := InputEventScreenTouch.new()
+	emulated_copy.pressed = true
+	emulated_copy.device = InputEvent.DEVICE_ID_EMULATION
+	assert(TouchButtons.is_noise(emulated_copy), "the touch made from a copy is dropped")
+	var elsewhere := InputEventMouseButton.new()
+	elsewhere.pressed = true
+	elsewhere.position = Vector2(900, 500)
+	assert(not TouchButtons.is_noise(elsewhere), "a mouse click away from the finger works")
+	var mouse_touch := InputEventScreenTouch.new()
+	mouse_touch.pressed = true
+	mouse_touch.device = InputEvent.DEVICE_ID_EMULATION
+	mouse_touch.position = Vector2(900, 500)
+	assert(TouchButtons.is_finger_down(mouse_touch), "and so does the touch made from it")
+	TouchButtons.now_override = TouchButtons._now() + TouchButtons.COPY_WINDOW_MS + 100.0
+	var later := InputEventScreenTouch.new()
+	later.pressed = true
+	later.device = InputEvent.DEVICE_ID_EMULATION
+	assert(TouchButtons.is_finger_down(later), "a mouse click where the finger was, a second later, works")
 	TouchButtons.reset()
-	print("PASS: mouse copies dropped only once the frame is in use")
+	print("PASS: mouse copies dropped; a real mouse keeps working on the table")
 
 	# The forearm and the sleeve fill the frame: the table is reported busy.
 	assert(touches_through_guard(file_for("forearm")).busy, "forearm makes the table busy")

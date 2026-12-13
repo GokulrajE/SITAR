@@ -14,7 +14,8 @@ const TouchButtons = preload("res://scripts/common/touch_buttons.gd")
 
 ## Rules:
 ##   0. Windows' mouse copies of touches are stopped before Godot's buttons see them.
-##   1. Emulated touches (Windows' mouse copies) are dropped once a real touch is seen.
+##   1. Emulated touches that are Windows' copies of a finger are dropped; a real mouse
+##      click (desk PC, therapist's mouse) is kept and confirmed at once.
 ##   2. A touch is confirmed after CONFIRM_MS; one that ends sooner is noise.
 ##   3. A touch that starts within GHOST_GAP_MS and GHOST_NEAR_MM of another is a
 ##      ghost double of that finger and is never confirmed.
@@ -72,14 +73,17 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if not (event is InputEventScreenTouch or event is InputEventScreenDrag): return
-	TouchButtons.is_noise(event)        # remembers when and where the last real touch was
-	if event.device == InputEvent.DEVICE_ID_EMULATION:
-		if _real_touch_seen: return
+	var copy := TouchButtons.is_noise(event)    # also remembers when and where the last real touch was
+	var mouse := event.device == InputEvent.DEVICE_ID_EMULATION
+	if mouse:
+		if copy: return
 	else:
 		_real_touch_seen = true
 	var now := Time.get_ticks_msec()
 	if event is InputEventScreenTouch:
-		if event.pressed: press(event.index, event.position, now)
+		if event.pressed:
+			press(event.index, event.position, now)
+			if mouse: confirm(now + confirm_ms)     # a mouse click needs no noise filter
 		else: release(event.index, now)
 	else:
 		move(event.index, event.position)

@@ -13,11 +13,10 @@ const Store = preload("res://scripts/core/store.gd")
 
 const INDEX := "patients.csv"
 const INDEX_FIELDS := ["patient_id", "tile_colour", "affected_arm", "registered", "last_session", "last_assessment"]
-const CONFIG_FIELDS := ["patient_id", "tile_colour", "affected_arm",
-	"seat_distance_cm",
-	"birth_year", "sex", "dominant_hand_before", "consent", "consent_date",
+const CONFIG_FIELDS := ["patient_id", "tile_colour", "affected_arm", "gender",
+	"therapy_start", "therapy_end", "seat_distance_cm",
 	"registered", "updated", "device"]
-const NUMBERS := ["seat_distance_cm", "birth_year"]
+const NUMBERS := ["seat_distance_cm"]
 ## Calm tile colours, given in turn to new patients.
 const COLOURS := ["3fa7a3", "f2a541", "e5674f", "5e9bda", "9b7fd1", "7cb36b", "d98bb0", "c9a25e"]
 ## Patient IDs: letters, numbers and "-", starting with a letter or number.
@@ -144,7 +143,16 @@ static func save_patient(p: Dictionary) -> void:
 	var row := p.duplicate()
 	row.updated = Store.now_iso()
 	row.device = Store.device_name()
-	Store.append_csv(config_file(p.patient_id), CONFIG_FIELDS, [row])
+	var rel := config_file(p.patient_id)
+	var rows := Store.read_csv(rel)
+	var columns: Array = rows[0].keys() if not rows.is_empty() else CONFIG_FIELDS
+	var missing := CONFIG_FIELDS.filter(func(k): return not k in columns)
+	if missing.is_empty():
+		Store.append_csv(rel, columns, [row])
+	else:
+		# An older file without the newer columns: rewrite it with them, keeping every row.
+		rows.append(row)
+		Store.write_csv(rel, columns + missing, rows)
 	update_index(p.patient_id, {"affected_arm": p.get("affected_arm", "")})
 
 

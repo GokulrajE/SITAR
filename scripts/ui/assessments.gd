@@ -1,5 +1,7 @@
 extends Control
-## Assessments: one picture card per assessment, in a 3 x 3 grid on frosted glass.
+## Assessments: one picture card per assessment, three to a row on frosted glass.
+## Visual search (C1) is no longer offered: selective attention (C2) records the same measures
+## (it is built on visual_search.gd), plus the squares touched. Older C1 results are kept.
 ## Each card shows only its picture, its name and one status line:
 ##   "Last done 1 Dec 2026" / "Not done yet", with "· do this first" or "· due again"
 ##   in marigold when it matters (the words say it, not only the colour).
@@ -22,9 +24,8 @@ const TASKS := [
 	["pick_place", "Pick and place", "as_pick_place", "res://assessments/scenes/pick_place.tscn"],
 	["turn_board", "Turn the board", "as_turn_board", "res://assessments/scenes/turn_board.tscn"],
 	["finger_control", "Finger control", "as_finger_control", ""],
-	["visual_search", "Visual search", "as_visual_search", ""],
-	["selective_attention", "Selective attention", "as_selective_attention", ""],
-	["spatial_sequence", "Spatial sequence", "as_spatial_sequence", ""],
+	["selective_attention", "Selective attention", "as_selective_attention", "res://assessments/scenes/selective_attention.tscn"],
+	["spatial_sequence", "Spatial sequence", "as_spatial_sequence", "res://assessments/scenes/spatial_sequence.tscn"],
 ]
 const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const CARD := Vector2(580, 290)

@@ -3,7 +3,8 @@ extends Control
 ## gradient. States:
 ##   patients   welcome card + one tile per patient (tap = log in, no PIN) + Register
 ##   menu       the patient's menu: Play games or Assessments, and Done.
-##              A patient without an assessment goes straight to Assessments.
+##              A patient without an assessment may play the thinking games (Attention, Memory,
+##              Perception, Numbers); Movement and Pegboard wait for the reach check.
 ##   new_id     register, step 1: the therapist types the patient ID on the on-screen
 ##              keyboard (hospital or study number; no automatic numbers, no names)
 ##   form       register, step 2 (details), or edit a patient (configdata.csv)
@@ -12,7 +13,8 @@ extends Control
 ## The tiles are the patients registered here and the NeuroDash server's patients for this
 ## device (neuro_dash.gd); a tap asks the server first, so one patient trains on one laptop.
 ## The gear at the top right (every state) opens Settings: record the boards, touch
-## tools, mm grid, full screen, sound and credits.
+## tools, mm grid, full screen, sound and credits. Left of it, on the patients screen only,
+## the power button closes SITAR (after "Close SITAR?").
 const UiKit = preload("res://scripts/ui/ui_kit.gd")
 const Patients = preload("res://scripts/core/patient_store.gd")
 const Store = preload("res://scripts/core/store.gd")
@@ -67,6 +69,9 @@ var settings := ""
 ## Set by a tool opened from settings (the touch test) on its way back: settings open again.
 static var reopen_settings := false
 var _gear: Button
+## The power button left of the gear (patients screen only) and its "Close SITAR?" card.
+var _power: Button
+var _quit_layer: Control
 var _settings_layer: Control
 ## Logging in: waiting for the server's answer.
 var _logging_in := false
@@ -78,7 +83,17 @@ var _dev_fields := {}
 var _dev_target: LineEdit
 var _dev_status: Label
 var _dev_readout: Control
+var _dev_float: Control
 const LIST_CHECK_SECONDS := 2.0
+## The NEURO TECH GYM welcome screen (a self-contained module in res://neuro_gym/): over Home
+## when the app starts, and again after IDLE_SECONDS untouched on the patient tiles.
+const WELCOME := "res://neuro_gym/neuro_gym.tscn"
+const IDLE_SECONDS := 180.0
+## Off in headless runs (tests), so it never covers what they check.
+static var welcome_enabled := DisplayServer.get_name() != "headless"
+static var _welcomed := false
+var _welcome: Control
+var _idle := 0.0
 const DEV_FIELDS := [["server_ip", "Server address"], ["server_port", "Server port"],
 	["agent_port", "Agent port (this laptop)"], ["device_id", "Device ID"], ["client_id", "Laptop ID (empty = computer name)"],
 	["ghost_gap_ms", "Ghost touch gap (ms)"], ["ghost_near_mm", "Ghost touch distance (mm)"],
@@ -113,6 +128,15 @@ func _ready() -> void:
 	_gear.tooltip_text = "Settings"
 	_gear.position = Vector2(1812, 6)
 	add_child(_gear)
+	_power = UiKit.round_icon(null, "", ask_quit, 84.0)
+	_power.text = ""
+	_power.tooltip_text = "Close SITAR"
+	_power.position = Vector2(1708, 6)
+	var glyph := PowerGlyph.new()
+	glyph.size = _power.size
+	glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_power.add_child(glyph)
+	add_child(_power)
 	_message = UiKit.label("", 24, UiKit.ACCENT)
 	_message.position = Vector2(60, 1030)
 	add_child(_message)
@@ -132,9 +156,39 @@ func _ready() -> void:
 	if reopen_settings:
 		reopen_settings = false
 		open_settings.call_deferred()
+	elif not _welcomed and state == "patients":
+		_welcomed = true
+		show_welcome()
+
+
+## The welcome screen over Home, until a tap.
+func show_welcome() -> void:
+	if not welcome_enabled or is_instance_valid(_welcome): return
+	_welcome = load(WELCOME).instantiate()
+	_welcome.closed.connect(func():
+		_welcome = null
+		_idle = 0.0)
+	add_child(_welcome)
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch or event is InputEventMouseButton or event is InputEventKey:
+		_idle = 0.0
+	# The welcome screen takes every touch: a tap closes it, nothing behind it is pressed.
+	if is_instance_valid(_welcome):
+		if (event is InputEventScreenTouch or event is InputEventMouseButton) and event.pressed:
+			_welcome.dismiss()
+		if not event is InputEventKey: get_viewport().set_input_as_handled()
+		return
+	# The "Close SITAR?" card takes every touch: its buttons, or anywhere else = stay.
+	if is_instance_valid(_quit_layer):
+		if TouchButtons.is_finger_down(event):
+			get_viewport().set_input_as_handled()
+			var choice := TouchButtons.button_at(_quit_layer, event.position)
+			if choice: TouchButtons.press(choice)
+			else: cancel_quit()
+		elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE: cancel_quit()
+		return
 	_watch_hold(event)
 	# Take the viewport first: a button may change the scene and take this node out of the tree.
 	var viewport := get_viewport()
@@ -173,6 +227,9 @@ func _watch_hold(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_watch_list(delta)
+	if state == "patients" and settings == "" and not is_instance_valid(_welcome):
+		_idle += delta
+		if _idle >= IDLE_SECONDS: show_welcome()
 	if _hold_index == -2 or state != "patients":
 		_logo.scale = Vector2.ONE
 		return
@@ -188,9 +245,11 @@ func show_state(next: String) -> void:
 	_message.text = ""
 	for child in _page.get_children(): child.queue_free()
 	var root := next == "patients"
-	_back.visible = not root
+	# The patient's menu has no back button: its Done button goes back to the patients.
+	_back.visible = not root and next != "menu"
 	_logo.visible = root
-	_title.position.x = 128 if root else 220
+	_power.visible = root
+	_title.position.x = 128 if root else (220 if _back.visible else 40)
 	_title.text = {"menu": "SITAR   ·   " + Session.patient_code(), "form": "SITAR   ·   patient details",
 		"new_id": "SITAR   ·   register a patient", "therapist": "SITAR   ·   therapist",
 		"developer": "SITAR   ·   developer"}.get(next, "SITAR")
@@ -211,6 +270,52 @@ func _say(text: String) -> void:
 	_message.text = text
 	_message.modulate.a = 0.0
 	create_tween().tween_property(_message, "modulate:a", 1.0, 0.25)
+
+
+# ---------------------------------------------------------------- closing the app
+
+## The power button: a card asks before SITAR closes.
+func ask_quit() -> void:
+	if is_instance_valid(_quit_layer): return
+	_quit_layer = ColorRect.new()
+	(_quit_layer as ColorRect).color = Color(0.02, 0.06, 0.09, 0.6)
+	_quit_layer.size = Vector2(1920, 1080)
+	_quit_layer.z_index = 50
+	add_child(_quit_layer)
+	var box := UiKit.card(Vector2(760, 0), UiKit.SURFACE, 40)
+	_quit_layer.add_child(box)
+	var col := _vbox(26)
+	box.add_child(col)
+	col.add_child(UiKit.label("Close SITAR?", 48))
+	col.add_child(UiKit.label("Patients' work is already saved.", 26, UiKit.MUTED, 680))
+	var row := _hbox(24)
+	col.add_child(row)
+	row.add_child(UiKit.button("Stay", cancel_quit, 320, 96, 32))
+	row.add_child(UiKit.primary(UiKit.button("Close SITAR", quit_app, 320, 96, 32)))
+	box.reset_size()
+	box.position = (Vector2(1920, 1080) - box.size) * 0.5
+	UiKit.appear(box)
+
+
+func cancel_quit() -> void:
+	if is_instance_valid(_quit_layer): _quit_layer.queue_free()
+	_quit_layer = null
+
+
+## Ends any session as when the window is closed, then quits.
+func quit_app() -> void:
+	get_tree().root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+	get_tree().quit()
+
+
+## A power symbol (an open ring and a bar) for the close button.
+class PowerGlyph extends Control:
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := size.x * 0.22
+		var ink := Color("f2ece1")
+		draw_arc(c + Vector2(0, 2), r, deg_to_rad(-60), deg_to_rad(240), 40, ink, 5.0, true)
+		draw_line(c + Vector2(0, -r - 6), c + Vector2(0, -2), ink, 5.0, true)
 
 
 # ---------------------------------------------------------------- small helpers
@@ -344,13 +449,14 @@ func _build_patients() -> void:
 	UiKit.appear(welcome)
 	var w := _vbox(18)
 	welcome.add_child(w)
-	w.add_child(_picture(HERO, Vector2(596, 430)))
+	w.add_child(_picture(HERO, Vector2(596, 330)))
 	w.add_child(UiKit.label("Welcome to SITAR", 44))
 	w.add_child(UiKit.label("Practice at the table, a little every day.", 26, UiKit.MUTED, 580))
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	w.add_child(spacer)
 	w.add_child(UiKit.tile(UiKit.NEW_PATIENT, "Register a patient", "New here? Sign up with a number", start_new, Vector2(596, 140)))
+	w.add_child(UiKit.tile(UiKit.PRACTICE, "Practice", "Try the games, nothing saved", _practice, Vector2(596, 140)))
 	# Right: who is practising today.
 	var people := UiKit.card(Vector2(1120, 890), UiKit.GLASS, 28)
 	people.position = Vector2(680, 0)
@@ -369,8 +475,8 @@ func _build_patients() -> void:
 		p.add_child(UiKit.label("No patients yet. Tap “Register a patient” to add the first one.", 28, UiKit.MUTED, 1000))
 
 
-## The patient tapped their tile: start the session. Without an assessment the
-## Assessments screen comes first (with the therapist); otherwise the patient's menu.
+## The patient tapped their tile: start the session and show the patient's menu (without an
+## assessment the menu marks Assessments as the first step).
 ## The NeuroDash server is asked first: a patient training on another laptop is not started.
 func choose_patient(id: String) -> void:
 	if _logging_in: return
@@ -392,10 +498,7 @@ func choose_patient(id: String) -> void:
 			if str(entry.patient_id) == id: arm = str(entry.affected_arm)
 		Patients.create_patient(id, {"affected_arm": arm}, true)
 	Session.start(id)
-	if Patients.assessment_state(id) == "needed":
-		get_tree().change_scene_to_file(ASSESSMENTS)
-	else:
-		show_state("menu")
+	show_state("menu")
 
 
 # ---------------------------------------------------------------- the patient's menu
@@ -410,15 +513,14 @@ func _build_menu() -> void:
 	head.add_child(dot)
 	var words := _vbox(2)
 	words.add_child(UiKit.label("Hello, %s" % id, 52))
-	var line: String = {"needed": "First, a reach check with your therapist. Then the games open.",
+	var line: String = {"needed": "Thinking games are open. Movement and Pegboard open after the reach check.",
 		"due": "A new reach check is due. Ask your therapist when you can."}.get(status, "What would you like to do today?")
 	words.add_child(UiKit.label(line, 26, UiKit.MUTED, 1400))
 	head.add_child(words)
 	var cards := _hbox(40)
 	cards.position = Vector2(0, 150)
 	_page.add_child(cards)
-	var games := _menu_card(HERO, "Play games", "Attention, memory, movement and more", open_games,
-		"Opens after the first reach check" if status == "needed" else "")
+	var games := _menu_card(HERO, "Play games", "Attention, memory, perception and numbers" if status == "needed" else "Attention, memory, movement and more", open_games)
 	var assess := _menu_card(ASSESS_PICTURE, "Assessments", "The reach check, with your therapist", open_assessments,
 		{"needed": "First step", "due": "Due"}.get(status, ""), true)
 	cards.add_child(games)
@@ -533,6 +635,8 @@ func _build_developer() -> void:
 		l.add_child(UiKit.field(item[1], field, 410))
 	_dev_readout = UiKit.choice(["Show", "Hide"], "Show" if values.debug_readout else "Hide", 160, 24)
 	l.add_child(UiKit.field("Status line at the bottom", _dev_readout, 410))
+	_dev_float = UiKit.choice(["On", "Off"], "On" if values.bubble_float else "Off", 160, 24)
+	l.add_child(UiKit.field("Number games: bubbles float", _dev_float, 410))
 	_dev_target = _dev_fields.server_ip
 	var r := _vbox(16)
 	right.add_child(r)
@@ -559,6 +663,7 @@ func save_developer() -> void:
 			return
 		values[key] = text
 	values["debug_readout"] = UiKit.chosen(_dev_readout) == "Show"
+	values["bubble_float"] = UiKit.chosen(_dev_float) == "On"
 	var changed := DevSettings.save(values)
 	NeuroDash.status_changed.emit()
 	if changed.any(func(k): return k in DevSettings.AGENT_KEYS):
@@ -687,43 +792,44 @@ func _build_form() -> void:
 	box.size = _page.size
 	_page.add_child(box)
 	if _editing == "":
-		_heading(box, "Register a patient  ·  step 2 of 2  ·  %s" % _new_id, "Arm, seat and a few details. No names are stored.")
+		_heading(box, "Register a patient  ·  step 2 of 2  ·  %s" % _new_id, "Affected side, gender and the therapy dates.")
 	else:
 		_heading(box, "Patient  %s" % _editing, "Changes are saved as a new row; earlier details are kept.")
 	var cards := _hbox(30)
 	box.add_child(cards)
-	var arm_card := UiKit.card(Vector2(885, 560))
-	var about_card := UiKit.card(Vector2(885, 560))
+	var arm_card := UiKit.card(Vector2(885, 420))
+	var dates_card := UiKit.card(Vector2(885, 420))
 	cards.add_child(arm_card)
-	cards.add_child(about_card)
+	cards.add_child(dates_card)
 	UiKit.appear(arm_card, 0.05)
-	UiKit.appear(about_card, 0.15)
+	UiKit.appear(dates_card, 0.15)
 	var a := _vbox(12)
 	arm_card.add_child(a)
 	var b := _vbox(12)
-	about_card.add_child(b)
+	dates_card.add_child(b)
 	var a_head := _hbox(16)
-	a_head.add_child(UiKit.icon(UiKit.REACH, 64))
-	a_head.add_child(UiKit.label("Arm and seat", 30))
+	a_head.add_child(UiKit.icon(UiKit.PATIENT, 64))
+	a_head.add_child(UiKit.label("About the patient", 30))
 	a.add_child(a_head)
 	var b_head := _hbox(16)
-	b_head.add_child(UiKit.icon(UiKit.PATIENT, 64))
-	b_head.add_child(UiKit.label("About the patient", 30))
+	b_head.add_child(UiKit.icon(UiKit.CALIBRATE, 64))
+	b_head.add_child(UiKit.label("Therapy", 30))
 	b.add_child(b_head)
+	# Older patients have "sex" instead of "gender".
+	var gender := str(p.get("gender", p.get("sex", ""))).capitalize()
+	var four_weeks := Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()) + 28 * 86400)
 	_form = {
-		"affected_arm": UiKit.choice(["Left", "Right", "Both"], str(p.get("affected_arm", "")).capitalize(), 140),
-		"seat_distance": UiKit.stepper(float(p.get("seat_distance_cm", 15)), 0, 60, 1, "cm"),
-		"birth_year": UiKit.stepper(float(p.get("birth_year", 1960)), 1920, 2015, 1),
-		"sex": UiKit.choice(["Female", "Male", "Other"], str(p.get("sex", "")).capitalize(), 140),
-		"dominant_hand": UiKit.choice(["Left", "Right"], str(p.get("dominant_hand_before", "right")).capitalize(), 140),
-		"consent": UiKit.choice(["Written consent recorded"], "Written consent recorded" if p.get("consent", "") == "yes" else "", 400),
+		"affected_arm": UiKit.choice(["Left", "Right", "Both"], str(p.get("affected_arm", "")).capitalize(), 160),
+		"gender": UiKit.choice(["Female", "Male", "Other"], gender, 160),
+		"therapy_start": UiKit.date_picker(str(p.get("therapy_start", ""))),
+		"therapy_end": UiKit.date_picker(str(p.get("therapy_end", four_weeks))),
 	}
-	a.add_child(UiKit.field("Affected arm", _form.affected_arm, 360))
-	a.add_child(UiKit.field("Seat: chest to table edge", _form.seat_distance, 360))
-	b.add_child(UiKit.field("Year of birth", _form.birth_year, 300))
-	b.add_child(UiKit.field("Sex", _form.sex, 300))
-	b.add_child(UiKit.field("Dominant hand (before)", _form.dominant_hand, 300))
-	b.add_child(_form.consent)
+	for item in [["Affected side", _form.affected_arm], ["Gender", _form.gender]]:
+		a.add_child(UiKit.label(item[0], 26, UiKit.MUTED))
+		a.add_child(item[1])
+	for item in [["Therapy start date", _form.therapy_start], ["Therapy end date", _form.therapy_end]]:
+		b.add_child(UiKit.label(item[0], 26, UiKit.MUTED))
+		b.add_child(item[1])
 	var actions := _hbox(20)
 	box.add_child(actions)
 	actions.add_child(UiKit.primary(UiKit.button("Save patient" if _editing == "" else "Save changes", save_form, 320, 84)))
@@ -732,22 +838,22 @@ func _build_form() -> void:
 
 func save_form() -> void:
 	var missing := []
-	if UiKit.chosen(_form.affected_arm) == "": missing.append("affected arm")
-	if UiKit.chosen(_form.sex) == "": missing.append("sex")
-	if UiKit.chosen(_form.consent) == "": missing.append("consent")
+	if UiKit.chosen(_form.affected_arm) == "": missing.append("affected side")
+	if UiKit.chosen(_form.gender) == "": missing.append("gender")
 	if not missing.is_empty():
 		_say("Please fill in: " + ", ".join(missing))
 		return
+	var start := UiKit.date_value(_form.therapy_start)
+	var end := UiKit.date_value(_form.therapy_end)
+	if end < start:
+		_say("The therapy end date is before the start date.")
+		return
 	var p := Patients.load_patient(_editing) if _editing != "" else {}
-	var was_consented: bool = p.get("consent", "") == "yes"
 	p.merge({
 		"affected_arm": UiKit.chosen(_form.affected_arm).to_lower(),
-		"seat_distance_cm": int(UiKit.stepper_value(_form.seat_distance)),
-		"birth_year": int(UiKit.stepper_value(_form.birth_year)),
-		"sex": UiKit.chosen(_form.sex).to_lower(),
-		"dominant_hand_before": UiKit.chosen(_form.dominant_hand).to_lower(),
-		"consent": "yes",
-		"consent_date": p.get("consent_date", Store.today()) if was_consented else Store.today(),
+		"gender": UiKit.chosen(_form.gender).to_lower(),
+		"therapy_start": start,
+		"therapy_end": end,
 	}, true)
 	var said := ""
 	if _editing == "":

@@ -77,7 +77,7 @@ func _wait_ms() -> float:
 
 func _intro_info() -> Dictionary:
 	return {"title": "Target accuracy", "length": "finger, 5 circles, about 1 minute",
-		"home": "It starts where it was last time (first time: from the reach check). The circles are straight ahead, at half the reach.",
+		"home": "Fixed in the middle, as in every assessment. The circles are straight ahead, at half the reach.",
 		"say": "“Keep your finger on the white circle. When a circle lights up, touch its middle. Take your time, there is no hurry. The circles get smaller.”"}
 
 

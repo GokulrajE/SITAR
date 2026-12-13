@@ -16,12 +16,17 @@ const LEVEL_NOTES := [["4 pairs", "6 pairs", "8 pairs"],
 	["5 objects", "8 objects", "12 look-alikes"]]
 const ACCENTS := [Color("4f8a3c"), Color("2f7fa8"), Color("b8732a")]
 const NAMES = ["Memory Meadow", "Melody Steps", "Focus Finder"]
+## GameName in sessions.csv, and the patient profile's name for each game.
+const GAME_IDS := ["MEMORY-MEADOW", "MELODY-STEPS", "FOCUS-FINDER"]
 
 ## The board lies to the right of the host.
 const BOARD_AREA := Rect2(500, 140, 1360, 920)
 const MELODY_AREA := Rect2(520, 215, 1300, 860)
+## With a reach check the cards may use the whole table below the HUD (Profile.cog_fan).
+const FAN_BOUNDS := Rect2(20, 140, 1880, 930)
 const HOST_PLACE := [Vector2(250, 990), Vector2(235, 985), Vector2(235, 1020)]
-const HOST_SIZE := [640.0, 800.0, 560.0]
+## The elephant, peacock and red panda: kept small, so they do not take over the screen.
+const HOST_SIZE := [420.0, 520.0, 380.0]
 ## How long two different flowers stay open, after the second one has opened.
 const LOOK_TIME := [1.3, 0.9, 0.6]
 ## One finger can break the infrared beams twice; a second touch this close in
@@ -108,6 +113,8 @@ func _ready() -> void:
 		if state in ["playing", "paused"]: finish(false, true)
 		prepare())
 	shell.time_up.connect(func(): finish(correct > 0))
+	_lock_levels()
+	difficulty = shell.level
 	prepare()
 
 
@@ -144,44 +151,84 @@ func make_board() -> void:
 	cards.clear()
 	selected.clear()
 	matched.clear()
-	var count := 6
-	var columns := 3
+	var count := _board_shape(difficulty).x
 	if mode == 0:
-		count = [8, 12, 16][difficulty]
-		columns = 4
 		for index in count: cards.append(floori(index / 2.0))
 		cards.shuffle()
-	elif mode == 2:
-		count = [6, 9, 12][difficulty]
-		columns = 3 if count < 12 else 4
-	var rows := ceili(float(count) / columns)
-	var area := MELODY_AREA if mode == 1 else BOARD_AREA
-	var pitch := Vector2(area.size.x / columns, area.size.y / rows)
+	var layout := _board_layout(difficulty)
 	var icons := _choose_memory_icons(floori(count / 2.0)) if mode == 0 else []
 	for index in count:
 		var tile := Tile.new()
 		tile.kind = [Tile.Kind.FLOWER, Tile.Kind.MUSICIAN, Tile.Kind.DISC][mode]
 		tile.level = difficulty
 		tile.reduced_motion = reduced_motion
-		tile.side = _tile_side(pitch, rows)
-		tile.position = area.position + pitch * Vector2(index % columns + 0.5, floorf(float(index) / columns) + 0.5)
+		tile.side = layout.side
+		tile.position = board.to_local(layout.centres[index])
 		if mode == 0: tile.set_icon(icons[cards[index]])
 		elif mode == 1: tile.set_icon(index)
 		board.add_child(tile)
 		tile.appear(0.15 + 0.05 * index)
 		buttons.append(tile)
-	_fit_to_patient(pitch)
 	target_tile.reduced_motion = reduced_motion
 	target_tile.hide()
 
 
-## The patient profile: cards no smaller than the targets the patient hits reliably (target
-## accuracy; never overlapping). The layout itself is the game's: a memory or attention task
-## is not made smaller or more crowded by the patient's reach. No assessment: no change.
-func _fit_to_patient(pitch: Vector2) -> void:
-	if buttons.is_empty(): return
-	var side := minf(maxf(buttons[0].side, Profile.min_target_px()), minf(pitch.x, pitch.y) * 0.98)
-	for tile in buttons: tile.side = side
+## Cards (x) and columns (y) of a level's board.
+func _board_shape(level: int) -> Vector2i:
+	match mode:
+		0: return Vector2i([8, 12, 16][level], 4)
+		2:
+			var count: int = [6, 9, 12][level]
+			return Vector2i(count, 3 if count < 12 else 4)
+	return Vector2i(6, 3)
+
+
+## A level's board on the screen: {"centres" (screen px), "side" (px), "fits"}.
+## With a reach check the cards lie on curved rows over the patient's reach (Profile.cog_fan):
+## every card inside 80% of the reach in its direction, no smaller than the targets the patient
+## hits reliably (target accuracy), clear of the host, the magnifier and the HUD.
+## "fits" false: they do not fit (the level is locked; its own layout is given).
+## No assessment: the game's own grid.
+func _board_layout(level: int) -> Dictionary:
+	var shape := _board_shape(level)
+	var columns := shape.y
+	var rows := ceili(float(shape.x) / columns)
+	var area := MELODY_AREA if mode == 1 else BOARD_AREA
+	var pitch := Vector2(area.size.x / columns, area.size.y / rows)
+	var side := minf(maxf(_tile_side(pitch, rows), Profile.min_target_px()), minf(pitch.x, pitch.y) * 0.98)
+	var origin := board.global_position + area.position
+	var own := []
+	for index in shape.x:
+		own.append(origin + pitch * Vector2(index % columns + 0.5, floorf(float(index) / columns) + 0.5))
+	var fitted := Profile.cog_fan(shape.x, own, side, FAN_BOUNDS, _keep_clear())
+	if fitted.is_empty(): return {"centres": own, "side": side, "fits": false}
+	fitted.fits = true
+	return fitted
+
+
+## What the cards must not cover: the host (its usual size and place), Focus Finder's
+## magnifier and Melody Steps' row of stars.
+func _keep_clear() -> Array:
+	var size: float = HOST_SIZE[mode]
+	var at: Vector2 = HOST_PLACE[mode]
+	var out := [Rect2(at.x - size * 0.35, at.y - size * 0.8, size * 0.7, size * 0.8)]
+	if mode == 2: out.append(Rect2(target_tile.position - Vector2(170, 170), Vector2(340, 340)))
+	if mode == 1: out.append(Rect2(%Steps.position - Vector2(300, 45), Vector2(600, 90)))
+	return out
+
+
+## Levels the patient cannot reach yet are locked on the start screen (Profile.cog_level_block).
+func _lock_levels() -> void:
+	var closed := []
+	var blocks := []
+	for level in 3:
+		var block := Profile.cog_level_block(GAME_IDS[mode], level, _board_layout(level).fits)
+		blocks.append(block)
+		closed.append(block != "")
+	var all_note := "Reach under 20 cm  ·  your therapist will decide" if "short" in blocks else "Needs more reach  ·  ask your therapist"
+	shell.set_locked(closed, "Needs more reach", all_note)
+	if true in closed:
+		Session.log_event("levels_locked", {"game": GAME_IDS[mode], "locked": blocks, "reach_ahead_mm": snappedf(Profile.reach_ahead(), 1.0)})
 
 
 func _tile_side(pitch: Vector2, rows: int) -> float:

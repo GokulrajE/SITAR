@@ -67,7 +67,7 @@ func _title() -> String:
 	return "turn the board"
 
 
-## No targets on the table: only the reach check's home spot, if there is one.
+## No targets on the table: only the home spot (fixed in the middle, as everywhere).
 ## No touch mode to choose: the patient turns the board.
 func _build_touch_mode() -> void:
 	touch_mode = "board"
@@ -80,11 +80,7 @@ func step_back() -> void:
 
 
 func _make_plan(_reset := false) -> Dictionary:
-	var out := {"dist": {}, "source": "", "reach": {}}
-	var reach_map := _reach_map()
-	if not reach_map.is_empty():
-		out.home = Vector2(float(reach_map.get("home_x_mm", 0)), float(reach_map.get("home_y_mm", 0)))
-	return out
+	return {"dist": {}, "source": "", "reach": {}}
 
 
 func spot_mm() -> Vector2:

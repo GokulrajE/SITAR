@@ -4,10 +4,10 @@ extends RefCounted
 ## is_noise() drops what the SITAR IR frame and Windows add to real touches,
 ## measured with the touch lab (docs/SITAR_ASSESSMENT_AND_DATA_PLAN.md, section 5):
 ##   * copies: Windows also sends every touch as a mouse click, and Godot turns
-##     that back into a touch (emulate_touch_from_mouse). Once a real frame touch
-##     has been seen, emulated touches are dropped, and so are mouse events that
-##     come within COPY_WINDOW_MS and COPY_NEAR_PX of the last touch. A real
-##     mouse (a desk PC, or a therapist's mouse used later) keeps working.
+##     that back into a touch (emulate_touch_from_mouse). Mouse events, and the
+##     touches made from them, that come within COPY_WINDOW_MS and COPY_NEAR_PX of
+##     the last real touch are copies and dropped. A real mouse (a desk PC, or a
+##     therapist's mouse on the table) keeps working, also after finger touches.
 ##     The TouchGuard autoload also stops these copies before Godot's buttons.
 ##   * ghost doubles: the frame sometimes reports one finger twice, a second
 ##     contact one frame (17 ms) later and 22-47 mm away. A touch that starts
@@ -32,8 +32,7 @@ const COPY_NEAR_PX := 80.0
 
 ## True once a real (not emulated) touch has arrived.
 static var real_touch_seen := false
-static var _last_touch_ms := -1e9
-static var _last_touch_pos := Vector2.ZERO
+static var _recent: Array[Dictionary] = []    # real touch events of the last COPY_WINDOW_MS: {"t", "pos"}
 ## Tests set this to replay recordings with their own clock (ms); -1 = real clock.
 static var now_override := -1.0
 
@@ -59,7 +58,7 @@ static func is_noise(event: InputEvent) -> bool:
 static func reset() -> void:
 	real_touch_seen = false
 	now_override = -1.0
-	_last_touch_ms = -1e9
+	_recent.clear()
 	_downs.clear()
 	_dropped.clear()
 
@@ -69,13 +68,13 @@ static func _decide(event: InputEvent) -> bool:
 	if not touch:
 		# Mouse clicks and moves right after a touch, where the finger was, are Windows' copies.
 		if not (event is InputEventMouseButton or event is InputEventMouseMotion): return false
-		return real_touch_seen and _now() - _last_touch_ms <= COPY_WINDOW_MS \
-			and event.position.distance_to(_last_touch_pos) <= COPY_NEAR_PX
+		return _is_copy(event.position)
+	# A touch made from a mouse click: dropped only when it is a copy of a finger touch.
 	if event.device == InputEvent.DEVICE_ID_EMULATION:
-		return real_touch_seen
+		return _is_copy(event.position)
 	real_touch_seen = true
-	_last_touch_ms = _now()
-	_last_touch_pos = event.position
+	_recent = _recent.filter(func(r): return _now() - float(r.t) <= COPY_WINDOW_MS)
+	_recent.append({"t": _now(), "pos": event.position})
 	if event is InputEventScreenDrag:
 		return _dropped.has(event.index)
 	if not event.pressed:
@@ -89,6 +88,16 @@ static func _decide(event: InputEvent) -> bool:
 			return true
 	_dropped.erase(event.index)
 	_downs.append({"t": now, "pos": event.position})
+	return false
+
+
+## A mouse event (or a touch made from one) soon after a real touch and where one was
+## (Windows puts its copy where the finger went down, also when another touch came since).
+static func _is_copy(at: Vector2) -> bool:
+	if not real_touch_seen: return false
+	var now := _now()
+	for r in _recent:
+		if now - float(r.t) <= COPY_WINDOW_MS and at.distance_to(r.pos) <= COPY_NEAR_PX: return true
 	return false
 
 

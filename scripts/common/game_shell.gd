@@ -49,6 +49,11 @@ var _clock_us := 0
 
 var level := 0
 var state := "start"
+## Levels the patient cannot play yet (set_locked), and the line shown on their cards.
+var locked: Array = []
+var _locked_note := ""
+var _locked_line: Label
+var _start_button: Button
 var _veil: ColorRect
 var _start: Control
 var _pause_box: Control
@@ -115,6 +120,27 @@ func set_levels(new_levels: PackedStringArray, new_notes: PackedStringArray) -> 
 	choose_level(0)
 
 
+## Closes levels the patient cannot play yet: `closed[i]` true locks level i. A locked card
+## is greyed with `note` in place of its own line; when every level is locked, Start is
+## off and `all_note` is shown instead. The chosen level moves to the nearest open one.
+func set_locked(closed: Array, note := "", all_note := "") -> void:
+	locked = closed
+	_locked_note = note
+	for index in _cards.size():
+		_cards[index].disabled = is_locked(index)
+		_cards[index].get_node("Note").text = note if is_locked(index) else (notes[index] if index < notes.size() else "")
+	var none := range(levels.size()).all(func(i): return is_locked(i))
+	_start_button.disabled = none
+	_start_button.modulate.a = 0.45 if none else 1.0
+	_locked_line.text = all_note if none else ""
+	_locked_line.visible = none and all_note != ""
+	choose_level(level)
+
+
+func is_locked(index: int) -> bool:
+	return index < locked.size() and bool(locked[index])
+
+
 ## Shows a game's own panel (e.g. a chapter picker) in place of the level cards.
 ## Buttons inside it work like the shell's own.
 func open_panel(panel: Control) -> void:
@@ -159,7 +185,7 @@ func finish(stars: int, headline: String, line: String, next_chapter := Callable
 		_stars[index].visible = stars > 0
 	_next_chapter = next_chapter
 	_next.text = "Next chapter" if next_chapter.is_valid() else next_title
-	_next.visible = stars > 0 and (level < levels.size() - 1 or next_chapter.is_valid())
+	_next.visible = stars > 0 and ((level < levels.size() - 1 and not is_locked(level + 1)) or next_chapter.is_valid())
 	_show("results")
 
 
@@ -179,6 +205,17 @@ func resume() -> void:
 
 
 func choose_level(index: int) -> void:
+	# A locked level gives way to the nearest open one below it, else above it.
+	if is_locked(index):
+		for i in range(index, -1, -1):
+			if not is_locked(i):
+				index = i
+				break
+		if is_locked(index):
+			for i in range(index, levels.size()):
+				if not is_locked(i):
+					index = i
+					break
 	level = index
 	for card in _cards.size():
 		_style_card(_cards[card], card == level)
@@ -259,6 +296,15 @@ func _build_start() -> void:
 	start.name = "Start"
 	start.pressed.connect(begin)
 	_start.add_child(start)
+	_start_button = start
+	_locked_line = _label("", 34, Color.WHITE)
+	_locked_line.name = "LockedLine"
+	_locked_line.position = Vector2(260, 830)
+	_locked_line.size = Vector2(1400, 80)
+	_locked_line.add_theme_constant_override("outline_size", 10)
+	_locked_line.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	_locked_line.hide()
+	_start.add_child(_locked_line)
 	if extra != "":
 		var more := _wide_button(extra, Vector2(760, 840), Vector2(400, 86), 32, false)
 		more.name = "Extra"
@@ -287,12 +333,13 @@ func _build_cards() -> void:
 		heading.position = Vector2(0, 118)
 		heading.size = Vector2(width, 56)
 		card.add_child(heading)
-		var note := _label(notes[index] if index < notes.size() else "", 26, INK)
+		var note := _label(_locked_note if is_locked(index) else (notes[index] if index < notes.size() else ""), 26, INK)
 		note.name = "Note"
 		note.position = Vector2(10, 174)
 		note.size = Vector2(width - 20, 56)
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card.add_child(note)
+		card.disabled = is_locked(index)
 		_start.add_child(card)
 		_cards.append(card)
 
@@ -525,6 +572,8 @@ func _wide_button(text: String, at: Vector2, area: Vector2, font_size: int, main
 
 func _style_card(card: Button, chosen: bool) -> void:
 	var fill := accent if chosen else Color(1, 1, 1, 0.93)
+	card.modulate.a = 0.5 if card.disabled else 1.0
+	card.add_theme_stylebox_override("disabled", _box(Color(1, 1, 1, 0.75), 34))
 	for look in ["normal", "hover", "pressed", "hover_pressed"]:
 		var box := _box(fill if look != "hover" or chosen else Color.WHITE, 34, Color.WHITE if chosen else Color.TRANSPARENT)
 		card.add_theme_stylebox_override(look, box)

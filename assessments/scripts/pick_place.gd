@@ -6,12 +6,13 @@ extends "res://assessments/scripts/timed_reach.gd"
 ## (pegboard set-up), so a board must be recorded first. Only board legs count as the
 ## board: the hand on the glass is never a board.
 ##
-## Layout (pick_place_logic.gd): a chain of spots around the workspace. The therapist
+## Layout (pick_place_logic.gd): one target in each of the 7 directions at 70% of the reach,
+## measured from the fixed home spot in the middle. The therapist
 ## stands the board on the START spot once (set-up); after that the patient handles it.
 ## Each try the board is picked up from where it stands (the last target) and put on the
 ## next target, so the board's own start is measured, not assumed.
 ##
-## One try (one practice, then the 5 targets):
+## One try (one practice, then the 7 targets):
 ##   home     the board stands on the table and the patient rests their finger (or hand)
 ##            on the white circle until the gold ring is full (HOLD_MS)...
 ##   ready    ...then a fixed but unpredictable wait (as the timed reach). Lifting the hand
@@ -65,7 +66,7 @@ const PP_TRY_FIELDS := ["n", "key", "deg", "board", "object", "dist_mm", "target
 const PP_FIELDS := ["placed", "on_target", "place_median_ms", "reaction_median_ms", "reach_median_ms",
 	"carry_median_ms", "legs_median_ms", "back_median_ms", "total_median_ms", "error_median_mm", "slides",
 	"false_starts", "not_yet", "board", "board_object", "distance_source", "home_x_mm", "home_y_mm",
-	"tries_total", "order", "started", "finished"]
+	"tries_total", "order", "layout", "started", "finished"]
 
 var lib
 var tracker: Node
@@ -113,7 +114,14 @@ func _from_reach(reach: Dictionary) -> Dictionary:
 
 
 func _share_text() -> String:
-	return "spots around the reach"
+	return "one in each direction, 70%"
+
+
+## The last pick and place with this same layout: an older layout's result is neither copied
+## (its targets) nor compared with (its times).
+func _previous() -> Dictionary:
+	var prev := super()
+	return prev if str(prev.get("layout", "")) == PL.LAYOUT else {}
 
 
 func target_r() -> float:
@@ -130,8 +138,8 @@ func targets() -> Array:
 
 
 func _intro_info() -> Dictionary:
-	return {"title": "Pick and place", "length": "5 boards to place, about 4 minutes",
-		"home": "The board goes on the marked spot once; after that the patient moves it from target to target.",
+	return {"title": "Pick and place", "length": "7 directions, about 5 minutes",
+		"home": "Fixed in the middle, as in every assessment. The board goes on the marked spot once; after that the patient moves it from target to target, one in each direction.",
 		"say": "“Rest your %s on the white circle. When a circle lights up, pick up the board, put it on the circle, then come back to the white circle.”" % _body_part()}
 
 
@@ -637,6 +645,7 @@ func _summary_row() -> Dictionary:
 	row.home_x_mm = record.home_mm[0]
 	row.home_y_mm = record.home_mm[1]
 	row.tries_total = tries.size()
+	row.layout = PL.LAYOUT
 	row.order = " ".join(tries.filter(func(x): return not x.practice).map(func(x): return str(x.key)))
 	# Every spot's distance is kept, so next time uses the same ones.
 	for k in PL.keys(): row["dist_" + k] = plan.dist.get(k)

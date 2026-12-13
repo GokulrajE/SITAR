@@ -4,7 +4,7 @@ extends Control
 ##   intro       what the test is, what to say to the patient
 ##   touch_mode  single finger or whole hand
 ##   check_in    arm, sitting or standing; when sitting: trunk, seat distance
-##   setup     therapist places the home spot in front of the shoulder
+##   setup     the home spot is shown (fixed in the middle, Logic.fixed_home); Start
 ##   practice  one try straight ahead, shown and not scored
 ##   trials    7 directions (every 30 deg) x 2 valid tries, all 14 in a shuffled order (saved
 ##             with the results). For each try the patient holds the home spot until the line
@@ -225,7 +225,6 @@ var _panel: Control
 var _glass: Control
 var _status: Label
 var _prompt: Label
-var _dragging_home := false
 var _anim := 0.0                # seconds, for the gentle animations
 var _reward_at := -10.0         # when the last valid try ended (seconds)
 var _badges: Texture2D
@@ -240,7 +239,7 @@ func _ready() -> void:
 	if go_fullscreen: get_window().mode = Window.MODE_FULLSCREEN
 	_use_check_in(Session.check_in)
 	var screen := screen_mm()
-	home_mm = Vector2(screen.x * 0.5, screen.y - 90.0)
+	home_mm = Logic.fixed_home(screen)
 	_glass = Art.new()
 	_glass.kind = "space"
 	_glass.size = get_viewport().get_visible_rect().size
@@ -346,7 +345,7 @@ func _build_intro() -> void:
 	col.add_child(head)
 	var steps := [
 		[UiKit.PATIENT, "Seat the patient", "Same chair and distance as always, trunk strap on, forearm on the rest."],
-		[UiKit.REACH, "Place the home spot", "Next screen: drag the small circle in front of the shoulder."],
+		[UiKit.REACH, "Home spot", "Fixed in the middle, near the table edge, the same in every assessment. Seat the patient centred in front of it."],
 		[UiKit.CHECK_IN, "Say to the patient", "“Put your finger (or hand) on the white circle. When the line lights up, lift it and touch the line as far out as you comfortably can.”"],
 	]
 	for i in steps.size():
@@ -468,7 +467,7 @@ var _info_line: Label
 
 ## The check-in's button: what comes after it.
 func _check_in_next() -> String:
-	return "Next: place home spot"
+	return "Next"
 
 ## The check-in lines that only apply when sitting (trunk, seat distance).
 var _seat_lines: Array = []
@@ -517,9 +516,9 @@ func _build_setup() -> void:
 	card.add_child(col)
 	var head := _row(16)
 	head.add_child(UiKit.icon(UiKit.REACH, 64))
-	head.add_child(UiKit.label("Place the home spot", 34))
+	head.add_child(UiKit.label("The home spot", 34))
 	col.add_child(head)
-	col.add_child(UiKit.label("Drag the small circle so it sits in front of the shoulder, where the fingertip rests.", 22, UiKit.MUTED, 760))
+	col.add_child(UiKit.label("Fixed in the middle, the same in every assessment. The patient sits centred in front of it.", 22, UiKit.MUTED, 760))
 	var row := _row(14)
 	row.add_child(UiKit.primary(UiKit.button("Start", start, 240, 80)))
 	row.add_child(UiKit.button("‹  back", _build_check_in, 200, 80))
@@ -738,9 +737,8 @@ func _input(event: InputEvent) -> void:
 		viewport.set_input_as_handled()
 		return
 	if not is_inside_tree(): return
-	if phase == "setup":
-		_drag_home(event)
-		return
+	# Set-up: the home spot is fixed (Logic.fixed_home); touches do nothing.
+	if phase == "setup": return
 	if phase == "results":
 		_results_tap(event)
 		return
@@ -756,18 +754,6 @@ func _input(event: InputEvent) -> void:
 		_contact_move(event.index, mm)
 
 
-func _drag_home(event: InputEvent) -> void:
-	var at := Vector2.ZERO
-	var pressed := false
-	if event is InputEventScreenTouch or event is InputEventMouseButton:
-		at = Table.to_mm(event.position)
-		pressed = event.pressed
-		if pressed and at.distance_to(home_mm) < 60.0: _dragging_home = true
-		if not pressed: _dragging_home = false
-	elif (event is InputEventScreenDrag or event is InputEventMouseMotion) and _dragging_home:
-		var screen := screen_mm()
-		home_mm = Table.to_mm(event.position).clamp(Vector2(40, 40), screen - Vector2(40, 40))
-		queue_redraw()
 
 
 func _contact_down(index: int, mm: Vector2) -> void:
@@ -1539,7 +1525,6 @@ func _draw() -> void:
 		draw_arc(home, dot + 10.0, -PI / 2, -PI / 2 + TAU * held, 48, GOLD, 6.0, true)
 	if phase == "setup":
 		draw_arc(home, dot + 22.0, 0, TAU, 48, Color(GOLD, 0.7), 3.0, true)
-		draw_string(get_theme_default_font(), home + Vector2(-80, -dot - 36), "drag me", HORIZONTAL_ALIGNMENT_CENTER, 160, 22, GOLD)
 	# Feedback after a try: its number (1, 2, 3) on a gold badge where it landed. It stays
 	# for FEEDBACK_S (fading at the end) even when the next try has already started.
 	if not tries.is_empty():

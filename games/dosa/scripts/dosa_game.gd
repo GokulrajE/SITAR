@@ -20,7 +20,6 @@ const SND_LATE     := _SND_DIR + "05_late_pick_swoosh.wav"
 const SND_BURNT    := _SND_DIR + "07_burnt_crumble_buzz.wav"
 const SND_GAMEOVER := _SND_DIR + "08_game_over_jingle.wav"
 const SND_BGM      := _SND_DIR + "01_bgm_south_indian_kitchen_loop.wav"
-const SND_AMBIENCE := _SND_DIR + "02_ambience_tawa_sizzle_loop.wav"
 
 const _CHEF_DIR := "res://assets/images/dosa_game_chef_sprites_pngs/"
 const CHEF_IDLE    := _CHEF_DIR + "chef_01_idle.png"
@@ -49,16 +48,12 @@ var _chef_tween: Tween
 @onready var _ui: CanvasLayer = $UI
 @onready var _chef: TextureRect = %ChefIcon
 @onready var _bgm: AudioStreamPlayer = $BgmPlayer
-@onready var _ambience: AudioStreamPlayer = $AmbiencePlayer
 
 
 func _ready() -> void:
 	_bgm.stream = load(SND_BGM)
 	_bgm.finished.connect(func(): _bgm.play())
 	_bgm.play()
-	_ambience.stream = load(SND_AMBIENCE)
-	_ambience.finished.connect(func(): _ambience.play())
-	_ambience.play()
 	_spawner.container = _dosa_root
 	_spawner.dosa_spawned.connect(_on_dosa_spawned)
 	shell = Shell.new()
@@ -90,7 +85,6 @@ func start(level: int) -> void:
 	_set_paused(false)
 	_set_chef(CHEF_IDLE, 0.0)
 	if not _bgm.playing: _bgm.play()
-	if not _ambience.playing: _ambience.play()
 	# A patient who is slow to reach (timed reach) gets longer cooking and serving windows.
 	var settings: Dictionary = LEVELS[level].duplicate()
 	settings.cooking_duration *= Profile.slow()

@@ -130,7 +130,6 @@ func _ready() -> void:
 	plan = _make_plan()
 	if _kind() == "timed_reach": _plan_finger_size(plan)
 	super()
-	if plan.has("home"): home_mm = plan.home
 	_proc_usec = Time.get_ticks_usec()
 
 
@@ -143,18 +142,17 @@ func _ready() -> void:
 func _make_plan(reset := false) -> Dictionary:
 	var out := {"dist": {}, "source": "", "reach": _reach_map_reach()}
 	var prev := _previous()
-	if not reset and not prev.is_empty() and prev.has("dist_" + _plan_keys()[0]):
+	# Kept only when the previous one used these same targets (a changed layout starts again).
+	if not reset and not prev.is_empty() and _plan_keys().all(func(k): return prev.has("dist_" + k)):
 		for k in _plan_keys():
 			var v := str(prev.get("dist_" + k, ""))
 			out.dist[k] = float(v) if v != "" else null
 		out.source = _title() + " " + str(prev.get("saved", ""))
-		out.home = Vector2(float(prev.get("home_x_mm", 0)), float(prev.get("home_y_mm", 0)))
 		return out
 	var reach_map := _reach_map()
 	if not reach_map.is_empty():
 		out.dist = _from_reach(out.reach)
 		out.source = ("reset from " if reset else "") + "reach map " + str(reach_map.get("saved", ""))
-		out.home = Vector2(float(reach_map.get("home_x_mm", 0)), float(reach_map.get("home_y_mm", 0)))
 		return out
 	if Session.recording():
 		out.blocked = "Do the reach check first: the targets are set from it."
@@ -225,7 +223,6 @@ func reset_targets() -> void:
 	_reset_armed = false
 	plan = _make_plan(true)
 	if _kind() == "timed_reach": _plan_finger_size(plan, true)
-	if plan.has("home"): home_mm = plan.home
 	Session.log_event("timed_reach_targets_reset", {"source": plan.source, "size_source": plan.get("size_source", "")})
 	_build_intro()
 
@@ -309,7 +306,7 @@ func _build_intro() -> void:
 	col.add_child(head)
 	var steps := [
 		[UiKit.PATIENT, "Seat the patient", "Same chair and distance as in the reach check, trunk strap on, forearm on the rest."],
-		[UiKit.REACH, "Check the home spot", info.get("home", "It starts where it was last time. The targets are set from the reach check and stay the same every week.")],
+		[UiKit.REACH, "Home spot", info.get("home", "Fixed in the middle, as in every assessment. The targets are set from the reach check and stay the same every week.")],
 		[UiKit.CHECK_IN, "Say to the patient", info.say],
 	]
 	for i in steps.size():
@@ -393,9 +390,9 @@ func _build_setup() -> void:
 	card.add_child(col)
 	var head := _row(16)
 	head.add_child(UiKit.icon(UiKit.REACH, 64))
-	head.add_child(UiKit.label("Check the home spot", 34))
+	head.add_child(UiKit.label("The home spot", 34))
 	col.add_child(head)
-	col.add_child(UiKit.label("It is where it was last time. Move it only if the patient sits differently." +
+	col.add_child(UiKit.label("Fixed in the middle, as in every assessment. The patient sits centred in front of it." +
 		(" The faint circles are the targets." if _show_targets else ""), 22, UiKit.MUTED, 760))
 	var row := _row(14)
 	row.add_child(UiKit.primary(UiKit.button("Start", start, 240, 80)))

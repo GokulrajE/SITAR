@@ -60,10 +60,10 @@ The battery is the nine tasks from the assessment decks, with a fixed layout and
 | M1 | Reach map, 7 directions (every 30°) × 2 tries | Farthest valid reach per direction (mm); reach area (cm²). The workspace on the table, not scaled by arm length; clinical impairment comes from the FMA | Both arms in the baseline, then the affected arm weekly and the other arm monthly |
 | M2 | Timed reach, near / middle / far | Reaction time (cue → leaving home) and movement time (leaving home → target), in ms | Two separate times: planning versus moving |
 | M3 | Target accuracy, shrinking circles | Endpoint error (mm), scatter (mm), smallest circle hit on ≥ 80% of tries | |
-| M4 | Pick and place a board | Lift-to-landing time; placement error (mm) | Uses the tracker's real leg-up and leg-down times |
+| M4 | Pick and place a board | Lift-to-landing time; placement error (mm) | Uses the tracker's real leg-up and leg-down times. Layout (Dec 10, 2026): one target in each of the 7 directions at 70 % of the reach, in the reach check's order; the board stays where it was placed, the hand returns to the home spot, then the next target appears. Saved with `layout`; older 5-spot results are neither copied nor compared |
 | M5 | Turn the board | Comfortable range clockwise and anticlockwise (°); angle error (°) | |
 | M6 | Finger control, 5 pads | Correct-finger rate; extra lifts; taps per second; which fingers can take part | |
-| C1 | Visual search, fixed array | Found and missed targets per zone (left / middle / right, near / far); time; repeated taps | Left–right difference = neglect indicator |
+| C1 | ~~Visual search, fixed array~~ (removed Dec 11, 2026: C2 records the same measures plus squares touched) | Found and missed targets per zone (left / middle / right, near / far); time; repeated taps | Left–right difference = neglect indicator |
 | C2 | Selective attention, circles among squares | Correct selections, omissions, distractors chosen | |
 | C3 | Spatial sequence, lights in order | Longest sequence repeated reliably; order errors | |
 
@@ -228,7 +228,7 @@ The frame also reports **at most 10 contacts** at once. The thresholds in `touch
 1. **Physical setup**
    - A padded forearm rest along the patient's edge of the table, outside the frame.
    - Sleeves rolled up and dupatta tucked away; this becomes a check-in item.
-   - A marked home spot where the hand may rest between trials.
+   - A marked home spot where the hand may rest between trials. Fixed (Dec 10, 2026): in the middle of the table, 90 mm from the patient's edge, the same in every assessment; it is no longer dragged. The patient sits centred in front of it.
 2. **Task-aware filter**
    - **Intentional touch:** a new contact counts only if it starts after the cue, has no other contact within about 60 mm, lasts about 40 ms to 1.5 s, and lands near the target.
    - **Resting contact:** a contact that does not move for more than about 2 s is a resting hand, not a touch.
@@ -367,7 +367,7 @@ Flow: **Home** (tap your tile) → patient menu → **Choose game** or **Assessm
 
 Tests: `tests/test_reach_assessment.gd` (CSV data files, table scale, reach measures, a full simulated reach map, "due" after 7 days) and `tests/test_login.gd` (patient tiles, long press, patient form, assessment gate, launcher link). Screenshots: `tests/capture_assessment.gd`.
 
-Not yet: the other eight assessment tasks, the progress screen, and moving the existing games' logs into `Session.log_trial`.
+Not yet: finger control (M6), the progress screen, and moving the existing games' logs into `Session.log_trial`.
 
 ### Patient profile: games set from the assessments (Dec 7, 2026)
 
@@ -382,16 +382,55 @@ Which games use which assessment (decided Dec 8, 2026):
 
 | Games | Use | Not |
 | --- | --- | --- |
-| Memory Meadow, Melody Steps, Focus Finder, Listen & Discover, Connect & Draw, Quick Sums, Market Basket (memory, attention, perception, numbers) | Target accuracy: no tap target smaller than the size the patient hits reliably; whole hand: at least 90 mm | The reach check. Their layout is part of the task: a small workspace must not make the cards smaller or more crowded |
+| Memory Meadow, Melody Steps, Focus Finder (memory, attention) | Target accuracy, as below. Reach check (Dec 10): every card inside 80 % of the reach; a board that is not moves to just in front of the home spot, cards shrinking to no less than 50 mm (or the target accuracy size). Levels lock by reach, see below | |
+| Quick Sums, Market Basket (numbers) | Reach check (Dec 10): the answers are round bubbles at random places between 40 % and 80 % of the reach in their direction, at every level (the level is the sum, not the arm); the right answer comes from each of five 36° sectors in turn, so every side is practised. The question is drawn smaller at the top. Bubbles 75 mm, or the target accuracy size / 90 mm whole hand if larger. Each answer's direction, distance and share of the reach are recorded with the target. No return to the home spot between questions. The bubbles float gently (at most 12 mm from their place, under 1 cm/s; placed so they still keep every rule while floating), stop once solved and while paused; a touch counts where the bubble is then. Short reach with no room to float: that question's bubbles stay still. Developer settings: "Number games: bubbles float" On/Off | |
+| Listen & Discover, Connect & Draw (perception) | Target accuracy: no tap target smaller than the size the patient hits reliably; whole hand: at least 90 mm | The reach check. Their layout is part of the task |
 | Ocean Rescue, Seed Quest (movement) | Reach check: litter and seeds inside a share of the reach (Easy 60 %, Medium 75 %, Hard 90 %). Timed reach: longer time limit, slower drones, longer dash warning (time to touch ÷ 1 s, ×1 to ×2) | |
 | Dosa Master | Timed reach: longer cooking and serving windows | The reach check (the pans are fixed art) |
 | Shape Spots (pegboard) | Reach check: spots inside the reach share | |
-| Pick and place assessment | Reach check: its spots are a share of the reach in each direction | |
+| Pick and place assessment | Reach check: one target per direction at 70 % of the reach | |
+
+Cognitive games and the reach (decided Dec 10, 2026). A card the patient cannot reach would
+be scored as a memory or attention error, so the levels open with the arm-only reach straight
+ahead; lower levels always stay open:
+
+| Reach ahead (arm only) | Memory Meadow | Melody Steps, Focus Finder |
+| --- | --- | --- |
+| under 200 mm | none by arm: "Reach under 20 cm · your therapist will decide" | none by arm |
+| 200–300 mm | Discover (8 cards) | each level whose board fits inside 80 % of the reach |
+| 300–385 mm | Discover, Develop (8, 12) | as above |
+| 385 mm or more | all (8, 12, 16) | as above |
+
+The bands come from the board sizes (60 mm cards, 20 % gaps, 40 mm in front of the home
+spot, 80 % share); check them against real reach maps. A locked level reads "Needs more
+reach"; the lock is logged (`levels_locked`). No reach check or practice mode: every level.
 
 What the profile set is written to `GameParameter` (only what that game uses) and
 `TouchMode` in `sessions.csv`. Test: `tests/test_profile.gd`.
 
 To confirm with the team: the 1 s reference time, at most ×2 slower, the level shares.
+
+### Cognitive assessments C1–C3 (built Dec 9, 2026)
+
+Shared base `assessments/scripts/cognitive_task.gd`; layouts and scores in `cognitive_logic.gd`.
+Scenes `visual_search.tscn`, `selective_attention.tscn`, `spatial_sequence.tscn`; test
+`tests/test_cognitive_assessments.gd`; screenshots `tests/capture_cognitive.gd`.
+
+- **Check-in:** hand used (default: the patient's better hand, since these tasks measure searching, attention and memory, not the arm), single finger or whole hand, sitting or standing. Saved as `arm` and `touch_mode`; the results go under the timepoint limb "both".
+- **Fixed field:** a 640 mm wide rectangle centred across the table, 150–440 mm from the far edge, the same for every patient. Zones: left / middle / right × far / near. Items 40 mm, stones 56 mm, all from fixed seeds.
+- **Touches:** contacts within 100 ms and 100 mm are one touch (finger: where the first landed; whole hand: their centre); a ghost under 50 ms beside another contact is dropped; 3+ contacts with a single finger are a resting hand (not counted); contacts beside a touch still held down belong to it; 8+ contacts: "Please clear the table". A touch counts within the item's radius + 10 mm (finger) or + 25 mm (hand).
+- **No right/wrong feedback** while scored: a found item turns teal, nothing else.
+- **Therapist gear:** Prompt given (counted as `prompts`), Not yet (saved as "not yet", not 0), End (the patient says they are finished).
+
+| Task | Practice | Test | Ends | Saved |
+| --- | --- | --- | --- | --- |
+| C1 Visual search | one circle in the middle | 24 circles, 4 per zone | all found, 120 s, or End | found / missed per zone and side, right − left, centre of cancellation, time to the last find, repeats, strays, zone searched first |
+| C2 Selective attention | one circle + one square; a square shows "Only the circles" and is tried again | 12 cream circles + 12 marigold squares, 2 + 2 per zone | all circles found, 120 s, or End | circles found, omissions, squares touched (and repeats), per zone, centre of cancellation, time, prompts, practice errors |
+| C3 Spatial sequence | 2 stones, again until right (at most 3) | 9 stones; lengths 2 → 9, two fixed sequences each; stones light 1 s, 0.5 s apart | both tries wrong at one length, or 9 done | span, correct tries, total score (span × correct), order errors, incomplete tries, touches while watching, time per stone |
+
+Choices made in building, still to confirm with the team: the field size and place, the 120 s limit,
+squares in a different colour from circles (as in the assessment picture; same colour would make C2
+harder), 9 stones (Corsi) rather than the picture's 5, and the better hand by default.
 
 
 ### Phases

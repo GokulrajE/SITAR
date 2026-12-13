@@ -13,6 +13,9 @@ const GROUPS := ["Attention", "Memory", "Perception", "Movement", "Numbers", "Pe
 const LINES := ["Spot and focus", "Remember and match", "Listen, look and trace",
 	"Reach and move", "Count and work out", "Place real objects on the table"]
 ## Which part of each skill picture stays in view when it is cropped (0 top, 1 bottom).
+## Skills that need the reach check (their targets are placed in the patient's reach). The
+## others are open to a patient who has not had one yet.
+const NEED_REACH := ["Movement", "Pegboard"]
 const FOCUS := {"Attention": 0.4, "Memory": 0.25, "Perception": 0.48, "Movement": 0.5, "Numbers": 0.42, "Pegboard": 0.38}
 
 ## Seconds until a chosen game opens. Tests set 0.
@@ -53,7 +56,7 @@ func _ready() -> void:
 	var top: Control = %TopBar
 	top.position.y = -140.0
 	create_tween().tween_property(top, "position:y", 0.0, 0.5).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	if _last_group >= 0 and gate() == "": show_group(_last_group)
+	if _last_group >= 0 and gate() == "" and not group_locked(_last_group): show_group(_last_group)
 	else: show_home()
 
 
@@ -68,42 +71,46 @@ func show_home() -> void:
 	var hero := "res://assets/images/launcher/home_hero.png"
 	var tiles := %Home.get_children().filter(func(item): return item is BaseButton and item.has_method("appear"))
 	var why := gate()
-	var heading: String = {"sign_in": "Welcome", "reach": "First, a reach check"}.get(why, "Choose a game")
-	var line: String = {"sign_in": "Choose your number to start.",
-		"reach": "Done with your therapist, before the games."}.get(why, "What would you like to practise today?")
-	var due := why == "" and Session.recording() and Patients.assessment_state(Session.patient_code()) == "due"
-	if due:
+	var heading: String = "Welcome" if why == "sign_in" else "Choose a game"
+	var line: String = "Choose your number to start." if why == "sign_in" else "What would you like to practise today?"
+	var state := Patients.assessment_state(Session.patient_code()) if Session.recording() else ""
+	if why == "" and state == "needed":
+		line = "Movement and Pegboard open after the reach check."
+	elif why == "" and state == "due":
 		heading = "Reach check due"
 		line = "Ask your therapist when you can."
 	%Hero.show_skill(heading, line, load(hero) if ResourceLoader.exists(hero) else null, 0.3)
+	for index in GROUPS.size():
+		get_node("%" + GROUPS[index] + "Tile").locked_note = "After the reach check" if group_locked(index) else ""
 	for tile in tiles: tile.visible = why == ""
 	_show_gate(why)
 	if why == "":
 		for index in tiles.size(): tiles[index].appear(0.1 + index * 0.08)
 
 
-## Why the games are closed: "sign_in" (no patient), "reach" (the patient has no
-## assessment yet) or "" (open). A due re-assessment does not close them.
-## Practice mode always shows the games.
+## True when a skill needs the reach check and this patient has not had one yet.
+func group_locked(index: int) -> bool:
+	if Session.practice or not Session.recording(): return false
+	return GROUPS[index] in NEED_REACH and Patients.assessment_state(Session.patient_code()) == "needed"
+
+
+## Why the games are closed: "sign_in" (no patient) or "" (open). Without an assessment only
+## the skills that need the reach check are closed (group_locked). Practice shows every game.
 func gate() -> String:
-	if Session.practice: return ""
-	if not Session.recording(): return "sign_in"
-	return "reach" if Patients.assessment_state(Session.patient_code()) == "needed" else ""
+	if Session.practice or Session.recording(): return ""
+	return "sign_in"
 
 
 var _gate_button: Button
 
 
-## One big button in place of the game tiles: choose a patient, or start the reach check.
+## One big button in place of the game tiles when no patient is chosen.
 func _show_gate(why: String) -> void:
 	if _gate_button:
 		_gate_button.queue_free()
 		_gate_button = null
 	if why == "": return
-	if why == "sign_in":
-		_gate_button = UiKit.tile(UiKit.PATIENT, "Choose your number", "Tap your tile to start", _go.bind(HOME), Vector2(760, 200))
-	else:
-		_gate_button = UiKit.tile(UiKit.ASSESS, "Go to assessments", "With your therapist. Games open when it is done", _go.bind(ASSESSMENTS), Vector2(760, 200))
+	_gate_button = UiKit.tile(UiKit.PATIENT, "Choose your number", "Tap your tile to start", _go.bind(HOME), Vector2(760, 200))
 	_gate_button.position = Vector2(580, 680)
 	%Home.add_child(_gate_button)
 	UiKit.primary(_gate_button)
